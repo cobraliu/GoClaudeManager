@@ -80,6 +80,7 @@ func registerFilesRoutes(r chi.Router, d Deps) {
 	r.Get("/{id}/fs/search", func(w http.ResponseWriter, req *http.Request) { fsSearch(d, w, req) })
 	r.Get("/{id}/fs/read", func(w http.ResponseWriter, req *http.Request) { fsRead(d, w, req) })
 	r.Get("/{id}/fs/raw", func(w http.ResponseWriter, req *http.Request) { fsRaw(d, w, req) })
+	r.Get("/{id}/fs/stat", func(w http.ResponseWriter, req *http.Request) { fsStat(d, w, req) })
 	r.Get("/{id}/fs/office-pdf", func(w http.ResponseWriter, req *http.Request) { fsOfficePdf(d, w, req) })
 	startOfficePdfJanitor()
 	r.Get("/{id}/fs/dir-info", func(w http.ResponseWriter, req *http.Request) { fsDirInfo(d, w, req) })

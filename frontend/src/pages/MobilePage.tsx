@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { PdfPages } from "../components/PdfPages";
+import { FileInfoButton } from "../components/FileInfoButton";
 import hljs from "highlight.js/lib/common";
 import { marked } from "../lib/markdown";
 import {
@@ -4655,6 +4656,7 @@ function MobileFileBrowserPanel({
           <button onClick={() => history.back()} style={{ background: "transparent", border: "none", color: "var(--text-secondary)", fontSize: 22, padding: "0 4px", cursor: "pointer", lineHeight: 1 }}>‹</button>
           <span style={{ flex: 1, fontSize: 14, fontWeight: 600, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{previewEntry.name}</span>
           <span style={{ fontSize: 11, color: "var(--text-faint)", flexShrink: 0 }}>{kind}</span>
+          <FileInfoButton sessionId={sessionId} path={previewEntry.path} size={18} />
         </div>
         {sourceFmt && !fileLoading && !fileError && (
           <div style={{ padding: "6px 12px", background: "var(--bg-surface)", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 8, flexShrink: 0, overflowX: "auto" }}>

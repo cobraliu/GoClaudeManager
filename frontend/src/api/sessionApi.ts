@@ -2088,6 +2088,27 @@ export function getCodeChangedFiles(sessionId: string, wt?: string | null): Prom
   return request(`/api/sessions/${sessionId}/code/changed-files${wtQuery(wt, "?")}`);
 }
 
+export interface FileStat {
+  path: string;
+  abs: string;
+  type: "file" | "dir" | "symlink";
+  size: number;
+  mode: string;
+  perm: string;
+  owner?: string;
+  group?: string;
+  inode?: number;
+  nlink?: number;
+  link_target?: string;
+  /** Unix seconds; birth is null where the filesystem doesn't record it. */
+  times: { birth: number | null; access: number | null; modify: number | null; change: number | null };
+}
+
+/** Metadata of a session file for the info popover (stat / statx). */
+export function getFileStat(sessionId: string, path: string): Promise<FileStat> {
+  return request(`/api/sessions/${sessionId}/fs/stat?path=${encodeURIComponent(path)}`);
+}
+
 export function getCodeFile(
   sessionId: string,
   path: string,

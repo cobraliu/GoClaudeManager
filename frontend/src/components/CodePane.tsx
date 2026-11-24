@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
 import { SessionPdfViewer } from "./PdfPages";
+import { FileInfoButton } from "./FileInfoButton";
 import { TableVirtuoso, type TableVirtuosoHandle, type TableComponents } from "react-virtuoso";
 import hljs from "highlight.js/lib/common";
 import { marked } from "../lib/markdown";
@@ -1513,8 +1514,10 @@ export function FileSidePanel({
 
 function ViewerHeader({
   path, selectedChanged, fileData, showImage, showSqlite, isMd, isCsv, isHtml, isJsonl, mdPreview, setMdPreview, viewMode, setViewMode, noDiff,
-  onDownload, canEdit, editing, saving, isModified, onEditToggle, onCancelEdit,
+  onDownload, canEdit, editing, saving, isModified, onEditToggle, onCancelEdit, infoSessionId,
 }: {
+  /** When set, shows the ⓘ file-info popover (session-relative path only). */
+  infoSessionId?: string;
   path: string;
   selectedChanged?: ChangedFile;
   fileData: FileData | null;
@@ -1715,6 +1718,7 @@ function ViewerHeader({
           )}
         </span>
       )}
+      {infoSessionId && <FileInfoButton sessionId={infoSessionId} path={path} />}
       {onDownload && (
         <button
           onClick={onDownload}
@@ -2035,6 +2039,7 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
     <div data-str-menu-auto style={{ display: "flex", flex: 1, flexDirection: "column", minHeight: 0, overflow: "hidden", background: "var(--bg-base)" }}>
       <ViewerHeader
         path={path}
+        infoSessionId={!otherWorktreeFile && !path.startsWith("/") ? sessionId : undefined}
         selectedChanged={selectedChanged}
         fileData={fileData}
         showImage={showImage}
@@ -3227,6 +3232,7 @@ export function CodePane({
           {selectedEntry ? (
             <ViewerHeader
               path={selectedEntry.path}
+              infoSessionId={!selectedEntry.path.startsWith("/") ? sessionId : undefined}
               selectedChanged={selectedChanged}
               fileData={fileData}
               showImage={isImage(selectedEntry.name)}
