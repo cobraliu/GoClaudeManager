@@ -968,6 +968,35 @@ export async function fetchRawFileBytes(
   return resp.arrayBuffer();
 }
 
+// Presentations (.ppt/.pptx/.odp…) have no in-browser renderer: the server
+// converts them to PDF with LibreOffice (cached) and the PDF viewer shows that.
+const PRESENTATION_EXTS = new Set(["ppt", "pptx", "pptm", "pps", "ppsx", "odp"]);
+export function isPresentationFile(name: string): boolean {
+  return PRESENTATION_EXTS.has(name.split(".").pop()?.toLowerCase() ?? "");
+}
+
+async function fetchPdfBlobUrl(url: string): Promise<string> {
+  const token = localStorage.getItem("token") || "";
+  const resp = await fetch(apiPath(url), { headers: { Authorization: `Bearer ${token}` }, cache: "no-cache" });
+  if (!resp.ok) {
+    let msg = `HTTP ${resp.status}`;
+    try { const j = await resp.json(); if (j?.detail) msg = j.detail; } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  const blob = await resp.blob();
+  return URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+}
+
+/** Blob URL of a session file converted to PDF (presentations). */
+export function fetchOfficePdfBlob(sessionId: string, path: string): Promise<string> {
+  return fetchPdfBlobUrl(`/api/sessions/${sessionId}/fs/office-pdf?path=${encodeURIComponent(path)}`);
+}
+
+/** Blob URL of a remote-host file converted to PDF (presentations). */
+export function fetchRemoteOfficePdfBlob(host: string, path: string): Promise<string> {
+  return fetchPdfBlobUrl(`/api/remote/office-pdf?${new URLSearchParams({ host, path })}`);
+}
+
 export async function downloadFile(sessionId: string, path: string): Promise<void> {
   const token = localStorage.getItem("token") || "";
   const resp = await fetch(

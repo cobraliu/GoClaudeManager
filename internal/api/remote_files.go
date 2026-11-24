@@ -46,6 +46,7 @@ func RemoteFilesRouter(d Deps) http.Handler {
 		})
 		r.Get("/list", remoteList)
 		r.Get("/file", func(w http.ResponseWriter, r *http.Request) { remoteFile(d, w, r) })
+		r.Get("/office-pdf", remoteOfficePdf)
 		// Close the SSH connection to ?host= (all hosts when omitted). Called
 		// when the Remote view is left, so no ssh process lingers.
 		r.Post("/close", func(w http.ResponseWriter, r *http.Request) {

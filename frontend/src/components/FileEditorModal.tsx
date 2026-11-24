@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { SessionPdfViewer } from "./PdfPages";
 import gitIcon from "../assets/git.svg";
 import downloadIcon from "../assets/download.svg";
 import moveIcon from "../assets/move.svg";
@@ -19,7 +20,7 @@ import {
   searchFiles,
   readFile,
   writeFile,
-  fetchRawFileBlob,
+  fetchRawFileBlob, isPresentationFile,
   fetchRawFileBytes,
   mediaFileUrl,
   downloadFile,
@@ -61,7 +62,7 @@ interface NodeState {
 }
 
 
-type FileKind = "edit" | "code" | "csv" | "jsonl" | "markdown" | "sqlite" | "pdf" | "image" | "audio" | "video" | "docx" | "xlsx";
+type FileKind = "edit" | "code" | "csv" | "jsonl" | "markdown" | "sqlite" | "pdf" | "image" | "audio" | "video" | "docx" | "xlsx" | "slides";
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "tiff", "tif", "ico", "svg", "heic", "heif"]);
 const VIDEO_EXTS = new Set(["mp4", "webm", "ogv", "mov", "m4v", "mkv"]);
@@ -100,6 +101,7 @@ function getFileKind(path: string, isSqlite: boolean): FileKind {
   if (AUDIO_EXTS.has(ext)) return "audio";
   if (DOCX_EXTS.has(ext)) return "docx";
   if (XLSX_EXTS.has(ext)) return "xlsx";
+  if (isPresentationFile(path)) return "slides";
   if (ext === "csv" || ext === "tsv") return "csv";
   if (ext === "jsonl") return "jsonl";
   if (ext === "md" || ext === "markdown") return "markdown";
@@ -111,7 +113,7 @@ function getFileKind(path: string, isSqlite: boolean): FileKind {
 // viewer owns the rendering, so Edit / Copy / Save don't apply to them.
 function isBinaryKind(kind: FileKind): boolean {
   return kind === "pdf" || kind === "image" || kind === "video" || kind === "audio"
-    || kind === "docx" || kind === "xlsx";
+    || kind === "docx" || kind === "xlsx" || kind === "slides";
 }
 
 interface OpenFile {
@@ -280,7 +282,7 @@ function TreeEntries({
         const childNode = tree[entry.path];
         const isExpanded = childNode?.expanded ?? false;
         const isOpen = entry.path === openPath;
-        const isClickable = entry.is_text || entry.is_sqlite || getExt(entry.name) === "pdf" || IMAGE_EXTS.has(getExt(entry.name)) || VIDEO_EXTS.has(getExt(entry.name)) || AUDIO_EXTS.has(getExt(entry.name));
+        const isClickable = entry.is_text || entry.is_sqlite || getExt(entry.name) === "pdf" || isPresentationFile(entry.name) || IMAGE_EXTS.has(getExt(entry.name)) || VIDEO_EXTS.has(getExt(entry.name)) || AUDIO_EXTS.has(getExt(entry.name));
         const isRenaming = renamingPath === entry.path;
 
         if (entry.type === "dir") {
@@ -1662,30 +1664,6 @@ export function SqliteViewer({ sessionId, path }: { sessionId: string; path: str
 }
 
 // ── PDF Viewer ───────────────────────────────────────────────────────────────
-function PdfViewer({ sessionId, path }: { sessionId: string; path: string }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let url: string | null = null;
-    fetchRawFileBlob(sessionId, path)
-      .then((u) => { url = u; setBlobUrl(u); })
-      .catch((e) => setError(String(e)));
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [sessionId, path]);
-
-  if (error) return <div style={{ padding: 24, color: "var(--accent-red)", fontSize: 13 }}>{error}</div>;
-  if (!blobUrl) return <div style={{ padding: 24, color: "var(--text-muted)", fontSize: 13 }}>Loading PDF…</div>;
-
-  return (
-    <iframe
-      src={blobUrl}
-      style={{ flex: 1, border: "none", width: "100%", height: "100%", background: "#fff" }}
-      title={path}
-    />
-  );
-}
-
 // ── Image Viewer ─────────────────────────────────────────────────────────────
 function ImageViewer({ sessionId, path }: { sessionId: string; path: string }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -2402,6 +2380,11 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
 
       // Office files are binary containers — fs/read would 415 on them, so go
       // straight to the viewer that fetches the raw bytes itself.
+      if (isPresentationFile(entry.name)) {
+        setOpenFile({ path: entry.path, content: "", savedContent: "", kind: "slides", isSqlite: false, size: entry.size ?? undefined });
+        setViewMode("preview");
+        return;
+      }
       if (DOCX_EXTS.has(getExt(entry.name)) || XLSX_EXTS.has(getExt(entry.name))) {
         const kind = DOCX_EXTS.has(getExt(entry.name)) ? "docx" : "xlsx";
         setOpenFile({ path: entry.path, content: "", savedContent: "", kind, isSqlite: false, size: entry.size ?? undefined });
@@ -2816,7 +2799,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
               ) : searchResults ? (
                 <>
                   {searchResults.map((entry) => {
-                    const isClickable = entry.is_text || entry.is_sqlite || getExt(entry.name) === "pdf" || IMAGE_EXTS.has(getExt(entry.name)) || VIDEO_EXTS.has(getExt(entry.name)) || AUDIO_EXTS.has(getExt(entry.name));
+                    const isClickable = entry.is_text || entry.is_sqlite || getExt(entry.name) === "pdf" || isPresentationFile(entry.name) || IMAGE_EXTS.has(getExt(entry.name)) || VIDEO_EXTS.has(getExt(entry.name)) || AUDIO_EXTS.has(getExt(entry.name));
                     const isOpen = entry.path === openFile?.path;
                     return (
                       <div
@@ -3016,7 +2999,9 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
                 {openFile.kind === "sqlite" ? (
                   <SqliteViewer sessionId={sessionId} path={openFile.path} />
                 ) : openFile.kind === "pdf" ? (
-                  <PdfViewer sessionId={sessionId} path={openFile.path} />
+                  <SessionPdfViewer key={openFile.path} sessionId={sessionId} path={openFile.path} />
+                ) : openFile.kind === "slides" ? (
+                  <SessionPdfViewer key={openFile.path} sessionId={sessionId} path={openFile.path} convert />
                 ) : openFile.kind === "image" ? (
                   <ImageViewer sessionId={sessionId} path={openFile.path} />
                 ) : openFile.kind === "video" ? (

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { PdfPages } from "../components/PdfPages";
 import hljs from "highlight.js/lib/common";
 import { marked } from "../lib/markdown";
 import {
@@ -55,7 +56,7 @@ import {
   type TerminalInfo,
   listAvailableClaudeSessions,
   setClaudeSessionId,
-  fetchRawFileBlob,
+  fetchRawFileBlob, fetchOfficePdfBlob, isPresentationFile,
   mediaFileUrl,
   browseExternalSessions,
   browseCodexSessions,
@@ -3804,7 +3805,8 @@ function getMobileFileKind(entry: FileEntry): MobileFileKind {
   if (entry.is_sqlite) return "sqlite";
   const ext = entry.name.split(".").pop()?.toLowerCase() || "";
   if (MOBILE_COLUMNAR_EXTS.includes(ext)) return "columnar";
-  if (ext === "pdf") return "pdf";
+  // Presentations are shown as PDF (converted server-side by LibreOffice).
+  if (ext === "pdf" || isPresentationFile(entry.name)) return "pdf";
   if (ext === "csv" || ext === "tsv") return "csv";
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
@@ -4513,8 +4515,9 @@ function MobileFileBrowserPanel({
     const kind = getMobileFileKind(entry);
     if (kind === "columnar") return; // viewer fetches its own paginated rows
     if (kind === "pdf" || kind === "image") {
+      setFileError("");
       try {
-        const url = await fetchRawFileBlob(sessionId, entry.path);
+        const url = await (isPresentationFile(entry.name) ? fetchOfficePdfBlob : fetchRawFileBlob)(sessionId, entry.path);
         setBlobUrl(url);
       } catch (e) { setFileError(String(e)); }
       return;
@@ -4691,8 +4694,8 @@ function MobileFileBrowserPanel({
               {kind === "columnar" && <MobileColumnarViewer sessionId={sessionId} path={previewEntry.path} />}
               {kind === "pdf" && (
                 blobUrl
-                  ? <iframe src={blobUrl} style={{ flex: 1, border: "none" }} title={previewEntry.name} />
-                  : <div style={{ padding: 24, color: "var(--text-muted)", textAlign: "center" }}>Loading PDF…</div>
+                  ? <PdfPages url={blobUrl} />
+                  : <div style={{ padding: 24, color: "var(--text-muted)", textAlign: "center" }}>{isPresentationFile(previewEntry.name) ? "Converting presentation…" : "Loading PDF…"}</div>
               )}
               {kind === "image" && (
                 <div style={{ flex: 1, overflow: "auto", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, background: "var(--bg-deep)" }}>

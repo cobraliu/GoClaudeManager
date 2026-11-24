@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
+import { SessionPdfViewer } from "./PdfPages";
 import { TableVirtuoso, type TableVirtuosoHandle, type TableComponents } from "react-virtuoso";
 import hljs from "highlight.js/lib/common";
 import { marked } from "../lib/markdown";
 import {
   getCodeChangedFiles, getCodeFile,
-  listFiles, dirStat, fetchRawFileBlob,
+  listFiles, dirStat, fetchRawFileBlob, isPresentationFile,
   getGitInfo,
   searchFiles, createDir, uploadFiles, renameEntry, moveEntry, deleteEntry, writeFile, FileWriteConflictError,
   downloadFile, downloadDirZip, getDirInfo, readFile, mediaFileUrl,
@@ -90,7 +91,7 @@ const DOCX_EXTS = new Set(["docx"]);
 const XLSX_EXTS = new Set(["xlsx", "xlsm", "xls"]);
 function isDocxFile(name: string) { return DOCX_EXTS.has(name.split(".").pop()?.toLowerCase() ?? ""); }
 function isXlsxFile(name: string) { return XLSX_EXTS.has(name.split(".").pop()?.toLowerCase() ?? ""); }
-function isOfficeFile(name: string) { return isDocxFile(name) || isXlsxFile(name); }
+function isOfficeFile(name: string) { return isDocxFile(name) || isXlsxFile(name) || isPresentationFile(name); }
 function isHtmlFile(name: string) {
   const e = name.split(".").pop()?.toLowerCase() ?? "";
   return e === "html" || e === "htm";
@@ -151,23 +152,6 @@ function AudioViewer({ sessionId, path }: { sessionId: string; path: string }) {
 }
 
 // ── PDF Viewer ────────────────────────────────────────────────────────────
-
-function PdfViewer({ sessionId, path }: { sessionId: string; path: string }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let url: string | null = null;
-    fetchRawFileBlob(sessionId, path)
-      .then((u) => { url = u; setBlobUrl(u); })
-      .catch((e) => setError(String(e)));
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [sessionId, path]);
-
-  if (error) return <div style={{ padding: 24, color: "var(--accent-red)", fontSize: 13 }}>{error}</div>;
-  if (!blobUrl) return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>Loading…</div>;
-  return <iframe src={blobUrl} style={{ flex: 1, border: "none", background: "white", minHeight: 0 }} title={path} />;
-}
 
 // ── Markdown Viewer ───────────────────────────────────────────────────────
 
@@ -1796,7 +1780,8 @@ function ViewerContent({
   if (entry.is_archive) return <ArchiveViewer sessionId={sessionId} path={entry.path} />;
   if (showSqlite) return <SqliteViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
   if (showColumnar) return <ColumnarViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
-  if (showPdf) return <PdfViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
+  if (showPdf) return <SessionPdfViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
+  if (isPresentationFile(entry.name)) return <SessionPdfViewer key={entry.path} sessionId={sessionId} path={entry.path} convert />;
   if (showImage) return <ImageViewer sessionId={sessionId} path={entry.path} />;
   if (showVideo) return <VideoViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
   if (showAudio) return <AudioViewer key={entry.path} sessionId={sessionId} path={entry.path} />;

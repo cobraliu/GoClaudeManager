@@ -3,7 +3,8 @@
 // the file panel's toolbar as the "Remote" tool; files open in a modal viewer
 // whose body the parent renders (so it reuses CodePane's viewers).
 import { useCallback, useEffect, useState } from "react";
-import { getRemoteHosts, listRemoteDir, getRemoteFile, remoteMediaUrl, remoteDownloadUrl, closeRemote, type RemoteEntry, type FileData } from "../api/sessionApi";
+import { PdfFrame } from "./PdfPages";
+import { getRemoteHosts, listRemoteDir, getRemoteFile, remoteMediaUrl, fetchRemoteOfficePdfBlob, isPresentationFile, remoteDownloadUrl, closeRemote, type RemoteEntry, type FileData } from "../api/sessionApi";
 import { FileIcon } from "./FileIcon";
 import { copyTextDetect } from "../lib/copyText";
 
@@ -21,13 +22,32 @@ function humanBytes(n: number): string {
 const VIDEO_EXTS = new Set(["mp4", "webm", "ogv", "mov", "m4v", "mkv"]);
 const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"]);
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "svg"]);
-type MediaKind = "video" | "audio" | "image";
+type MediaKind = "video" | "audio" | "image" | "pdf" | "slides";
 function mediaKind(p: string): MediaKind | null {
   const ext = p.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "pdf") return "pdf";
+  if (isPresentationFile(p)) return "slides";
   if (VIDEO_EXTS.has(ext)) return "video";
   if (AUDIO_EXTS.has(ext)) return "audio";
   if (IMAGE_EXTS.has(ext)) return "image";
   return null;
+}
+
+/** A presentation on the remote host, converted to PDF by the server. */
+function RemoteSlides({ host, path }: { host: string; path: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true, u: string | null = null;
+    setUrl(null); setErr(null);
+    fetchRemoteOfficePdfBlob(host, path)
+      .then((x) => { u = x; if (alive) setUrl(x); else URL.revokeObjectURL(x); })
+      .catch((e) => { if (alive) setErr(String(e?.message ?? e)); });
+    return () => { alive = false; if (u) URL.revokeObjectURL(u); };
+  }, [host, path]);
+  if (err) return <div style={{ padding: 16, fontSize: 12, color: "var(--accent-red)" }}>Preview failed: {err}</div>;
+  if (!url) return <div style={{ padding: 16, fontSize: 12, color: "var(--text-faint)" }}>Converting presentation… (first open may take a while)</div>;
+  return <PdfFrame url={url} title={path} />;
 }
 
 function parentOf(p: string): string {
@@ -221,7 +241,11 @@ export function RemoteFilesPanel({ showHidden, renderFile }: {
               <button onClick={() => setOpened(null)} title="Close (Esc)" style={iconBtn}>✕</button>
             </div>
             <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-              {opened.media ? (
+              {opened.media === "pdf" ? (
+                <PdfFrame url={remoteMediaUrl(host, opened.path)} title={opened.path} />
+              ) : opened.media === "slides" ? (
+                <RemoteSlides key={opened.path} host={host} path={opened.path} />
+              ) : opened.media ? (
                 <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, background: "var(--bg-deep)" }}>
                   {opened.media === "video" && (
                     <video key={opened.path} src={remoteMediaUrl(host, opened.path)} controls autoPlay preload="metadata"

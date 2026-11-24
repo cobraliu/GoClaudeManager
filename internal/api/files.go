@@ -29,15 +29,15 @@ import (
 // ── Constants ported from app/api/files.py ──────────────────────────────────
 
 const (
-	filesMaxFileSize    = 1 * 1024 * 1024   // MAX_FILE_SIZE (1 MB) — fs/read + fs/write cap
-	filesMaxUpload      = 16 * 1024 * 1024  // MAX_UPLOAD_SIZE — fs/upload cap
-	filesMaxAttachment  = 50 * 1024 * 1024  // MAX_ATTACHMENT_SIZE — upload-attachment/image cap
-	filesArchiveMaxSize = 100 * 1024 * 1024 // ARCHIVE_MAX_SIZE — archive-list / extract cap
-	filesRawMaxSize     = 100 * 1024 * 1024        // fs/raw cap
-	filesMediaMaxSize   = 2 * 1024 * 1024 * 1024   // fs/media cap (streamed; just a sanity bound)
-	filesDownloadMax    = 100 * 1024 * 1024 // _DOWNLOAD_MAX_BYTES — download-zip cap
-	filesSqliteRowLimit = 500               // SQLITE_ROW_LIMIT
-	filesArchiveMaxEnts = 2000              // _list_archive_entries cap
+	filesMaxFileSize    = 1 * 1024 * 1024        // MAX_FILE_SIZE (1 MB) — fs/read + fs/write cap
+	filesMaxUpload      = 16 * 1024 * 1024       // MAX_UPLOAD_SIZE — fs/upload cap
+	filesMaxAttachment  = 50 * 1024 * 1024       // MAX_ATTACHMENT_SIZE — upload-attachment/image cap
+	filesArchiveMaxSize = 100 * 1024 * 1024      // ARCHIVE_MAX_SIZE — archive-list / extract cap
+	filesRawMaxSize     = 100 * 1024 * 1024      // fs/raw cap
+	filesMediaMaxSize   = 2 * 1024 * 1024 * 1024 // fs/media cap (streamed; just a sanity bound)
+	filesDownloadMax    = 100 * 1024 * 1024      // _DOWNLOAD_MAX_BYTES — download-zip cap
+	filesSqliteRowLimit = 500                    // SQLITE_ROW_LIMIT
+	filesArchiveMaxEnts = 2000                   // _list_archive_entries cap
 )
 
 // attachmentUploadSubdir mirrors files.py ATTACHMENT_UPLOAD_SUBDIR (.claude/uploads).
@@ -80,6 +80,8 @@ func registerFilesRoutes(r chi.Router, d Deps) {
 	r.Get("/{id}/fs/search", func(w http.ResponseWriter, req *http.Request) { fsSearch(d, w, req) })
 	r.Get("/{id}/fs/read", func(w http.ResponseWriter, req *http.Request) { fsRead(d, w, req) })
 	r.Get("/{id}/fs/raw", func(w http.ResponseWriter, req *http.Request) { fsRaw(d, w, req) })
+	r.Get("/{id}/fs/office-pdf", func(w http.ResponseWriter, req *http.Request) { fsOfficePdf(d, w, req) })
+	startOfficePdfJanitor()
 	r.Get("/{id}/fs/dir-info", func(w http.ResponseWriter, req *http.Request) { fsDirInfo(d, w, req) })
 	r.Get("/{id}/fs/archive-list", func(w http.ResponseWriter, req *http.Request) { fsArchiveList(d, w, req) })
 	r.Get("/{id}/fs/sqlite", func(w http.ResponseWriter, req *http.Request) { fsSqliteQuery(d, w, req) })
