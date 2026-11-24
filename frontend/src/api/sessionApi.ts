@@ -943,7 +943,9 @@ export async function fetchRawFileBlob(
   const token = localStorage.getItem("token") || "";
   const resp = await fetch(
     apiPath(`/api/sessions/${sessionId}/fs/raw?path=${encodeURIComponent(path)}`),
-    { headers: { Authorization: `Bearer ${token}` } }
+    // no-cache: revalidate (ETag → cheap 304) so an edited file isn't served
+    // stale from the browser cache under the same URL.
+    { headers: { Authorization: `Bearer ${token}` }, cache: "no-cache" }
   );
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const blob = await resp.blob();
@@ -960,7 +962,7 @@ export async function fetchRawFileBytes(
   const token = localStorage.getItem("token") || "";
   const resp = await fetch(
     apiPath(`/api/sessions/${sessionId}/fs/raw?path=${encodeURIComponent(path)}`),
-    { headers: { Authorization: `Bearer ${token}` } }
+    { headers: { Authorization: `Bearer ${token}` }, cache: "no-cache" }
   );
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.arrayBuffer();
@@ -970,7 +972,7 @@ export async function downloadFile(sessionId: string, path: string): Promise<voi
   const token = localStorage.getItem("token") || "";
   const resp = await fetch(
     apiPath(`/api/sessions/${sessionId}/fs/raw?path=${encodeURIComponent(path)}&download=true`),
-    { headers: { Authorization: `Bearer ${token}` } }
+    { headers: { Authorization: `Bearer ${token}` }, cache: "no-cache" }
   );
   if (resp.status === 401) { localStorage.removeItem("token"); window.location.reload(); throw new Error("unauthorized"); }
   if (!resp.ok) {
@@ -2109,7 +2111,8 @@ export function remoteMediaUrl(host: string, path: string): string {
  *  SFTP as an attachment. */
 export function remoteDownloadUrl(host: string, path: string): string {
   const token = localStorage.getItem("token") || "";
-  const params = new URLSearchParams({ host, path, token, download: "1" });
+  // t: a fresh URL per open, so no previously cached copy can be reused.
+  const params = new URLSearchParams({ host, path, token, download: "1", t: String(Date.now()) });
   return apiPath(`/api/remote/media?${params}`);
 }
 

@@ -328,7 +328,7 @@ func fsRaw(d Deps, w http.ResponseWriter, r *http.Request) {
 // http.ServeContent (206 Partial Content + Accept-Ranges for <video>/<audio>
 // seeking; If-Range / If-None-Match / If-Modified-Since → 304 for caching). It
 // sets the Content-Type from the extension, an ETag derived from mtime+size,
-// and a private Cache-Control. The caller has already done auth, traversal, and
+// and Cache-Control: no-cache (always revalidate). The caller has already done auth, traversal, and
 // size checks; info is the Stat result for target.
 func serveFileContent(w http.ResponseWriter, r *http.Request, target string, info os.FileInfo, download bool) {
 	f, err := os.Open(target)
@@ -344,7 +344,10 @@ func serveFileContent(w http.ResponseWriter, r *http.Request, target string, inf
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, info.ModTime().UnixNano(), info.Size()))
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// no-cache, not max-age: the URL is just the path, so a cached copy would
+	// keep serving the old bytes after the file is edited (stale downloads /
+	// previews). The browser revalidates each time; unchanged → 304 via ETag.
+	w.Header().Set("Cache-Control", "private, no-cache")
 	if download {
 		encoded := url.PathEscape(filepath.Base(target))
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+encoded)

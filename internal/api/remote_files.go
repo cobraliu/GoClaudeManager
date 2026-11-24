@@ -5,9 +5,10 @@ package api
 // OS user can reach with its ssh keys, on any host in ~/.ssh/config.
 
 import (
-	"net/url"
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -212,7 +213,11 @@ func remoteMedia(d Deps, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer st.Close()
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	// Revalidate every time (the file may have changed on the host); the ETag
+	// makes an unchanged file a cheap 304. Not for Range requests' sake only:
+	// downloads must never get a stale cached copy.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, st.Info.ModTime().UnixNano(), st.Info.Size()))
 	if r.URL.Query().Get("download") == "1" {
 		// Relay as a download: the browser saves the file the server streams
 		// from the remote host over SFTP (Range still works, so resumable).
