@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, Fragment } from "react";
+import { useEffect, useState, useCallback, useRef, Fragment, Suspense, lazy } from "react";
 import { IconSun, IconMoon } from "../components/icons";
 import {
   listUsers,
@@ -31,6 +31,10 @@ import { EmbeddedTerminalPanel, useAdminTerminalApi } from "../components/Embedd
 import ClaudeLoginModal from "../components/ClaudeLoginModal";
 import { apiPath } from "../lib/baseUrl";
 
+// The read-only session viewer pulls in the conversation + file panes; load it
+// only when an admin actually opens a session.
+const AdminSessionViewer = lazy(() => import("../components/AdminSessionViewer").then(m => ({ default: m.AdminSessionViewer })));
+
 const PAGE_SIZE = 30;
 
 interface Props {
@@ -49,6 +53,7 @@ export function AdminPage({ onLogout, onBack, theme, onToggleTheme }: Props) {
   const [pwUser, setPwUser] = useState("");
   const [pwValue, setPwValue] = useState("");
   const [tab, setTab] = useState<"sessions" | "users" | "config" | "terminal" | "monitoring">("config");
+  const [viewing, setViewing] = useState<SessionMeta | null>(null);
   const [monitor, setMonitor] = useState<MonitorStats | null>(null);
   const [monSort, setMonSort] = useState<"cpu" | "mem" | "net">("cpu");
   const [monLimit, setMonLimit] = useState(20);
@@ -374,7 +379,7 @@ export function AdminPage({ onLogout, onBack, theme, onToggleTheme }: Props) {
             />
             <div style={{ columns: "minmax(260px, 1fr)", columnGap: 10 }}>
               {pageItems.map((s) => (
-                <SessionCard key={s.id} session={s} showOwner adminIdentity onRename={() => refreshSessions(searchRef2.current)} />
+                <SessionCard key={s.id} session={s} showOwner adminIdentity onView={() => setViewing(s)} onRename={() => refreshSessions(searchRef2.current)} />
               ))}
             </div>
             {sessions.length === 0 && (
@@ -979,6 +984,11 @@ export function AdminPage({ onLogout, onBack, theme, onToggleTheme }: Props) {
       </div>
 
       <ClaudeLoginModal open={loginModalOpen} onClose={() => setLoginModalOpen(false)} />
+      {viewing && (
+        <Suspense fallback={null}>
+          <AdminSessionViewer session={viewing} onClose={() => setViewing(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }

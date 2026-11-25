@@ -71,8 +71,34 @@ func sessionsRouter(d Deps) http.Handler {
 	return r
 }
 
-// resolveOwned returns the session if it exists and is owned by the caller,
-// else writes a 404 and returns nil.
+// adminReadOnlyPosts are POST endpoints that only read (a batch stat, a zip
+// download); an admin may call them on any session like a GET.
+var adminReadOnlyPosts = []string{"/fs/dirstat", "/fs/download-zip"}
+
+// isAdminReadRequest reports whether r is a read-only request made by an admin
+// — the admin console's read-only session viewer may read any user's session
+// (transcript, files, git), but never change it: every write route still
+// requires ownership.
+func isAdminReadRequest(who *auth.Identity, r *http.Request) bool {
+	if who == nil || (!who.IsAdmin && who.Role != model.RoleAdmin) {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		return true
+	case http.MethodPost:
+		for _, p := range adminReadOnlyPosts {
+			if strings.HasSuffix(r.URL.Path, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveOwned returns the session if it exists and is owned by the caller
+// (or the request is an admin's read, see isAdminReadRequest), else writes a
+// 404 and returns nil.
 func resolveOwned(d Deps, w http.ResponseWriter, r *http.Request) *model.Session {
 	id := chi.URLParam(r, "id")
 	s, err := d.Store.GetSession(id)
@@ -81,7 +107,7 @@ func resolveOwned(d Deps, w http.ResponseWriter, r *http.Request) *model.Session
 		return nil
 	}
 	who := auth.FromContext(r.Context())
-	if s == nil || who == nil || s.OwnerID != who.Username {
+	if s == nil || who == nil || (s.OwnerID != who.Username && !isAdminReadRequest(who, r)) {
 		writeErr(w, http.StatusNotFound, "session not found")
 		return nil
 	}

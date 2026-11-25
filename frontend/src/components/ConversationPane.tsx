@@ -4097,6 +4097,8 @@ interface Props {
   /** Numeric percentage string ("0".."100") parsed from the TUI status line; null when unknown. */
   compactingProgress?: string | null;
   chatOnly?: boolean;
+  /** Admin read-only viewer: chatOnly plus no rewind (no write actions). */
+  readOnly?: boolean;
   /** Screen-parsed AUQ data from status poll — shown when JSONL hasn't been written yet. */
   pendingAuqData?: PendingAuqData | null;
   /** Tool approval data from hooks — shown when Claude is waiting for permission. */
@@ -4232,7 +4234,8 @@ function mergeRawDelta(prev: RawMessage[], delta: RawMessage[]): RawMessage[] | 
   return out;
 }
 
-export function ConversationPane({ sessionId, projectName, sessionName, tool, codexTransport, isStreaming, isCompacting = false, compactingProgress = null, chatOnly = false, pendingAuqData, pendingApproveData, pendingPlanData, isWaitingForAuq = false, lostMessages, stopRef, refreshRef }: Props) {
+export function ConversationPane({ sessionId, projectName, sessionName, tool, codexTransport, isStreaming, isCompacting = false, compactingProgress = null, chatOnly: chatOnlyProp = false, readOnly = false, pendingAuqData, pendingApproveData, pendingPlanData, isWaitingForAuq = false, lostMessages, stopRef, refreshRef }: Props) {
+  const chatOnly = chatOnlyProp || readOnly;
   // Codex app-server transport: no tmux, no terminal WS. The parent (SessionsPage)
   // owns input via CodexChatInput → POST /codex-message. We must short-circuit the
   // WS attach effect AND the internal textarea or the user sees two input bars
@@ -5652,7 +5655,7 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
                         chatOnly={chatOnly}
                         hideExitPlanBlock
                         planPathByExitBlockId={planPathByExitBlockId}
-                        onRewindMessage={handleRewindMessage}
+                        onRewindMessage={readOnly ? undefined : handleRewindMessage}
                       />
                       <PlanApprovalBlock
                         blockId={exitPlanBlock.id!}
@@ -5696,7 +5699,7 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
                         chatOnly={chatOnly}
                         hideAuqDisplay
                         planPathByExitBlockId={planPathByExitBlockId}
-                        onRewindMessage={handleRewindMessage}
+                        onRewindMessage={readOnly ? undefined : handleRewindMessage}
                       />
                     );
                   }
@@ -5718,7 +5721,7 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
                         subagentsByMeta={subagentsByMeta}
                         chatOnly={chatOnly}
                         planPathByExitBlockId={planPathByExitBlockId}
-                        onRewindMessage={handleRewindMessage}
+                        onRewindMessage={readOnly ? undefined : handleRewindMessage}
                       />
                       <QAReplyBlock
                         entryId={uid}
@@ -5741,7 +5744,7 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
                   subagentsByMeta={subagentsByMeta}
                   chatOnly={chatOnly}
                   planPathByExitBlockId={planPathByExitBlockId}
-                  onRewindMessage={handleRewindMessage}
+                  onRewindMessage={readOnly ? undefined : handleRewindMessage}
                 />
               );
             })}

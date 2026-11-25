@@ -381,7 +381,7 @@ func fsServeMedia(d Deps, w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if sess == nil || sess.OwnerID != id.Username {
+	if sess == nil || (sess.OwnerID != id.Username && !isAdminReadRequest(id, r)) {
 		writeErr(w, http.StatusNotFound, "session not found")
 		return
 	}
@@ -1680,7 +1680,7 @@ func fsServeUploadedImage(d Deps, w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if sess == nil || sess.OwnerID != id.Username {
+	if sess == nil || (sess.OwnerID != id.Username && !isAdminReadRequest(id, r)) {
 		writeErr(w, http.StatusNotFound, "session not found")
 		return
 	}

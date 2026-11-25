@@ -68,6 +68,8 @@ interface Props {
   attentionKind?: AttentionKind | null;
   onAttach?: () => void;
   onViewChat?: () => void;
+  // Admin console: open the session in the read-only viewer (transcript + files).
+  onView?: () => void;
   onTerminate?: () => void;
   onResume?: (transport?: "tmux" | "sdk") => void;
   sdkAvailable?: boolean;
@@ -486,6 +488,7 @@ export function SessionCard({
   attentionKind,
   onAttach,
   onViewChat,
+  onView,
   onTerminate,
   onResume,
   sdkAvailable,
@@ -606,6 +609,7 @@ export function SessionCard({
       onClick={() => {
         if (canAttach && onAttach) { onAttach(); }
         else if (canResume && onViewChat) { onViewChat(); }
+        else if (onView) { onView(); }
       }}
     >
       {/* attention banner: only when the session has work awaiting user input.
@@ -748,6 +752,9 @@ export function SessionCard({
           {s.model && ` · ${s.model.replace("claude-", "").replace(/-\d{8}$/, "")}`}
         </span>
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end", marginLeft: "auto" }}>
+          {onView && (
+            <Btn color="var(--accent-blue)" label="👁 View" title="Read-only view: conversation and files" onClick={onView} />
+          )}
           {canSchedule && (
             <Btn
               color={showSchedule ? "var(--accent-blue)" : "var(--btn-icon-bg)"}

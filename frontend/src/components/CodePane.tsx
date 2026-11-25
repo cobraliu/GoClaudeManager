@@ -1854,8 +1854,10 @@ function RemoteTextView({ data, path, host }: { data: FileData; path: string; ho
 
 // ── FileViewerPane — standalone file viewer (used in main layout) ─────────
 
-export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full", noDiff, onDirtyChange }: {
+export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full", noDiff, onDirtyChange, readOnly = false }: {
   sessionId: string;
+  /** Admin read-only viewer: no editing (viewing / download still work). */
+  readOnly?: boolean;
   path: string;
   viewMode?: "full" | "diff" | "split";
   noDiff?: boolean;
@@ -1959,7 +1961,7 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
     };
   }, [fileData, sourceFmt, convertTarget, conversion]);
 
-  const canEdit = !otherWorktreeFile && !!fileData && !fileData.is_binary && !showSqlite && !showColumnar && !showArchive && !showPdf && !showImage;
+  const canEdit = !readOnly && !otherWorktreeFile && !!fileData && !fileData.is_binary && !showSqlite && !showColumnar && !showArchive && !showPdf && !showImage;
   const isModified = editing && !!fileData && editBuffer !== fileData.content;
 
   useEffect(() => {
@@ -2554,6 +2556,7 @@ export function CodePane({
   openPath,
   hideLeftPanel,
   onGitClick,
+  readOnly = false,
 }: {
   sessionId: string;
   // Tree-only mode: when provided, file clicks call this instead of opening viewer inline
@@ -2563,6 +2566,9 @@ export function CodePane({
   openPath?: { path: string; v: number; viewMode?: "full" | "diff" | "split" } | null;
   hideLeftPanel?: boolean;
   onGitClick?: () => void;
+  // Admin read-only viewer of another user's session: browse / view / download
+  // only — no create, upload, rename, move, delete, branch switch or pull.
+  readOnly?: boolean;
 }) {
   const treeOnly = !!onFileSelect;
 
@@ -2823,9 +2829,10 @@ export function CodePane({
   // Begin a VSCode-style inline create. `parent` is the target dir, derived from
   // an explicit dir (context menu) or the last-clicked tree row (toolbar).
   const startCreate = useCallback((kind: "file" | "dir", parent: string) => {
+    if (readOnly) return;
     setToolForm(null); setToolError("");
     setPendingCreate({ kind, parent });
-  }, []);
+  }, [readOnly]);
 
   // Begin a create targeting the last-clicked tree row: a dir → itself; a file
   // → its parent; nothing selected → repo root.
@@ -2949,8 +2956,9 @@ export function CodePane({
   // Context-menu actions
   const onEntryContextMenu = useCallback((e: React.MouseEvent, entry: FileEntry) => {
     e.preventDefault(); e.stopPropagation();
+    if (readOnly && entry.type === "dir") return; // nothing to offer
     setCtxMenu({ entry, x: e.clientX, y: e.clientY });
-  }, []);
+  }, [readOnly]);
 
   // Two-row toolbar — Row 1: branch picker + Pull + Git panel (Pull and Git
   // adjacent, no gap). Row 2: history search + file-management actions.
@@ -2984,7 +2992,8 @@ export function CodePane({
     { key: "downloadCwd", label: dlLoading ? "Preparing zip…" : "Download cwd as zip", icon: "⤓", active: false, onClick: dlLoading ? () => {} : handleDownloadCwd },
     { key: "worktrees", label: "Git worktrees (parallel branches)", icon: "⑂", active: toolForm === "worktrees", onClick: () => setToolForm(toolForm === "worktrees" ? null : "worktrees") },
     { key: "showHidden",  label: showHidden ? "Hide dot-prefixed files" : "Show dot-prefixed files", icon: ".*", active: showHidden, onClick: () => setShowHidden(!showHidden) },
-  ], [toolForm, dlLoading, handleDownloadCwd, showHidden, setShowHidden, pendingCreate, startCreateFromSelection, isAdminUser]);
+  ].filter(it => !readOnly || !["newFile", "newFolder", "upload"].includes(it.key)),
+  [toolForm, dlLoading, handleDownloadCwd, showHidden, setShowHidden, pendingCreate, startCreateFromSelection, isAdminUser, readOnly]);
 
   const branchMaxWidth = useMemo(() => {
     if (toolbarWidth <= 0) return undefined;
@@ -3005,7 +3014,7 @@ export function CodePane({
 
           {/* Row 1: Files label + branch picker + Pull + Git panel (Pull/Git adjacent, no gap) */}
           <div ref={toolbarRef} style={{ padding: "4px 6px 2px", display: "flex", alignItems: "center", gap: 3, flexShrink: 0, borderBottom: "1px solid var(--bg-hover)", minWidth: 0 }}>
-            {(isAdminUser ? (["files", "remote"] as const) : (["files"] as const)).map(v => {
+            {(isAdminUser && !readOnly ? (["files", "remote"] as const) : (["files"] as const)).map(v => {
               const on = (v === "remote") === remoteView;
               return (
                 <button
@@ -3021,7 +3030,11 @@ export function CodePane({
                 >{v === "files" ? "Files" : "Remote"}</button>
               );
             })}
-            {!remoteView && (<>
+            {!remoteView && readOnly && (
+              <button onClick={bumpFilesRefresh} title="Refresh file list"
+                style={{ background: "transparent", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 12, padding: "0 2px", lineHeight: 1, flexShrink: 0 }}>⟳</button>
+            )}
+            {!remoteView && !readOnly && (<>
             <button
               onClick={bumpFilesRefresh}
               title="Refresh file list"
@@ -3189,7 +3202,7 @@ export function CodePane({
             </div>
             <ChangedFilesWarningsBanner
               sessionId={sessionId}
-              warnings={viewWtPath ? [] : changedWarnings}
+              warnings={viewWtPath || readOnly ? [] : changedWarnings}
               onApplied={() => setFilesRefreshKey(k => k + 1)}
             />
             {changedFiles.length === 0 ? (
@@ -3275,6 +3288,7 @@ export function CodePane({
             boxShadow: "0 6px 16px rgba(0,0,0,0.4)", minWidth: 160, padding: 4,
           }}
         >
+          {!readOnly && (<>
           <CtxItem label="New File…" onClick={() => {
             const p = ctxMenu.entry.type === "dir" ? ctxMenu.entry.path : (ctxMenu.entry.path.includes("/") ? ctxMenu.entry.path.split("/").slice(0, -1).join("/") : "");
             startCreate("file", p); setCtxMenu(null);
@@ -3286,15 +3300,18 @@ export function CodePane({
           <div style={{ height: 1, background: "var(--bg-hover)", margin: "3px 0" }} />
           <CtxItem label="Rename…" onClick={() => { setRenameTarget({ entry: ctxMenu.entry, value: ctxMenu.entry.name }); setCtxMenu(null); }} />
           <CtxItem label="Move to…" onClick={() => { setMoveTarget({ entry: ctxMenu.entry, dest: "" }); setCtxMenu(null); }} />
+          </>)}
           {ctxMenu.entry.type === "file" && (
             <CtxItem label="Git history" onClick={() => { openGitHistory(ctxMenu.entry.path); setCtxMenu(null); }} />
           )}
+          {!readOnly && (<>
           <div style={{ height: 1, background: "var(--bg-hover)", margin: "3px 0" }} />
           <CtxItem
             label={ctxMenu.entry.type === "dir" ? "Delete (recursive)…" : "Delete…"}
             destructive
             onClick={() => { setDeleteTarget({ entry: ctxMenu.entry, recursive: ctxMenu.entry.type === "dir" }); setCtxMenu(null); }}
           />
+          </>)}
         </div>
       )}
 
