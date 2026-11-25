@@ -696,7 +696,9 @@ func codeExists(d Deps, w http.ResponseWriter, r *http.Request) {
 // (mirrors code_api.py _git, which returns only result.stdout). The git package
 // exposes no raw-stdout method, so we shell out locally here.
 func codeGitOut(_ Deps, ctx context.Context, cwd string, args ...string) string {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	// quotepath=false: print non-ASCII paths (e.g. Chinese file names) as-is,
+	// not as octal escapes ("\347\275...") the file list can't open.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.quotepath=false"}, args...)...)
 	cmd.Dir = cwd
 	out, _ := cmd.Output()
 	return string(out)
