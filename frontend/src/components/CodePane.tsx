@@ -316,7 +316,7 @@ function FileTreeDir({
   onCreateCommit?: (name: string) => void;
   onCreateCancel?: () => void;
 }) {
-  const [state, setState] = useState<DirState>({ entries: [], loaded: false, loading: false, open: depth === 0 });
+  const [state, setState] = useState<DirState>({ entries: [], loaded: false, loading: false, open: false });
 
   const toggle = async () => {
     setState((s) => {
