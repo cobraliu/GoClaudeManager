@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/loki/goclaudemanager/internal/fsutil"
+	"github.com/loki/goclaudemanager/internal/httpgz"
 )
 
 // ── Constants ported from app/api/files.py ──────────────────────────────────
@@ -354,6 +355,9 @@ func serveFileContent(w http.ResponseWriter, r *http.Request, target string, inf
 	if download {
 		encoded := url.PathEscape(filepath.Base(target))
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+encoded)
+	}
+	if httpgz.Serve(w, r, f, info.Size(), info.ModTime(), w.Header().Get("ETag")) {
+		return
 	}
 	http.ServeContent(w, r, filepath.Base(target), info.ModTime(), f)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/loki/goclaudemanager/internal/fsutil"
+	"github.com/loki/goclaudemanager/internal/httpgz"
 	"github.com/loki/goclaudemanager/internal/model"
 	"github.com/loki/goclaudemanager/internal/remotefs"
 )
@@ -223,6 +224,9 @@ func remoteMedia(d Deps, w http.ResponseWriter, r *http.Request) {
 		// Relay as a download: the browser saves the file the server streams
 		// from the remote host over SFTP (Range still works, so resumable).
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(path.Base(p)))
+	}
+	if httpgz.Serve(w, r, st, st.Info.Size(), st.Info.ModTime(), w.Header().Get("ETag")) {
+		return
 	}
 	http.ServeContent(w, r, path.Base(p), st.Info.ModTime(), st)
 }

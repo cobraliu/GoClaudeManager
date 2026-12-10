@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/loki/goclaudemanager/internal/httpgz"
 	"github.com/loki/goclaudemanager/internal/model"
 )
 
@@ -75,6 +76,9 @@ func conversationDownload(d Deps, w http.ResponseWriter, r *http.Request) {
 	name := chatSID + ".jsonl"
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	attachmentDisposition(w, name)
+	if httpgz.Serve(w, r, f, info.Size(), info.ModTime(), "") {
+		return
+	}
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 

@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/loki/goclaudemanager/internal/httpgz"
 	"github.com/loki/goclaudemanager/internal/remotefs"
 )
 
@@ -240,6 +241,9 @@ func serveOfficePdf(w http.ResponseWriter, r *http.Request, pdf, srcName, key st
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", `"`+key+`"`)
 	name := strings.TrimSuffix(srcName, filepath.Ext(srcName)) + ".pdf"
+	if st, err := f.Stat(); err == nil && httpgz.Serve(w, r, f, st.Size(), time.Time{}, w.Header().Get("ETag")) {
+		return
+	}
 	http.ServeContent(w, r, name, time.Time{}, f)
 }
 
