@@ -5,14 +5,14 @@ import { getFileStat, type FileStat } from "../api/sessionApi";
 // accessed / modified / changed), size, type, permissions, owner. Fetched
 // fresh on every open so the times are current.
 
-function fmtTime(sec: number | null): string {
+export function fmtTime(sec: number | null): string {
   if (sec == null) return "—";
   const d = new Date(sec * 1000);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function ago(sec: number | null): string {
+export function ago(sec: number | null): string {
   if (sec == null) return "";
   const s = Math.max(0, Date.now() / 1000 - sec);
   if (s < 60) return "just now";
@@ -23,7 +23,7 @@ function ago(sec: number | null): string {
   return `${(s / 86400 / 365).toFixed(1)}y ago`;
 }
 
-function humanSize(n: number): string {
+export function humanSize(n: number): string {
   if (n < 1024) return `${n} B`;
   const u = ["KB", "MB", "GB", "TB"];
   let v = n / 1024, i = 0;

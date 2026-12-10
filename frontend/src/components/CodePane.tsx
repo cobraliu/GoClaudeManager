@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
 import { SessionPdfViewer } from "./PdfPages";
 import { FileInfoButton } from "./FileInfoButton";
+import { FileHoverZone } from "./FileHoverCard";
 import { TableVirtuoso, type TableVirtuosoHandle, type TableComponents } from "react-virtuoso";
 import hljs from "highlight.js/lib/common";
 import { marked } from "../lib/markdown";
@@ -30,13 +31,12 @@ import { useFsWatch } from "../lib/useFsWatch";
 import { usePageVisible } from "../hooks/usePageVisible";
 import downloadIcon from "../assets/download.svg";
 import { IconWarning, IconArchive } from "./icons";
-
-const MAX_TRANSFER_MB = 16;
-const MAX_TRANSFER_BYTES = MAX_TRANSFER_MB * 1024 * 1024;
+import { loadTransferLimits, useTransferLimits, toMB } from "../lib/transferLimits";
 
 const POLL_MS = 8000;
 
-const DOWNLOAD_MAX_MB = 100;
+// Above this a directory zip is compressed; below it's stored (faster). Not a cap —
+// the cap is the admin download_max_size (see lib/transferLimits).
 const DOWNLOAD_COMPRESS_MB = 16;
 // Shared with FileEditorModal so the hidden-files preference syncs across both UIs.
 const SHOW_HIDDEN_KEY = (sid: string) => `fileEditor.showHidden.${sid}`;
@@ -383,6 +383,7 @@ function FileTreeDir({
   return (
     <div>
       <div
+        data-fs-path={entry.path}
         onClick={() => { toggle(); onDirClick?.(entry); }}
         onContextMenu={onEntryContextMenu ? (e) => onEntryContextMenu(e, entry) : undefined}
         style={{
@@ -451,6 +452,7 @@ function FileTreeFile({
 
   return (
     <div
+      data-fs-path={entry.path}
       onClick={() => onSelect(entry)}
       onContextMenu={onEntryContextMenu ? (e) => onEntryContextMenu(e, entry) : undefined}
       style={{
@@ -527,7 +529,7 @@ function FileTree({
   if (entries.length === 0 && !creatingAtRoot) return <div style={{ padding: "8px 12px", color: "var(--text-faint)", fontSize: 11 }}>Empty</div>;
 
   return (
-    <>
+    <FileHoverZone sessionId={sessionId}>
       {creatingAtRoot && (
         <InlineCreateRow depth={0} kind={createTarget!.kind} onCommit={onCreateCommit!} onCancel={onCreateCancel!} />
       )}
@@ -545,7 +547,7 @@ function FileTree({
           />
         )
       )}
-    </>
+    </FileHoverZone>
   );
 }
 
@@ -1514,10 +1516,12 @@ export function FileSidePanel({
 
 function ViewerHeader({
   path, selectedChanged, fileData, showImage, showSqlite, isMd, isCsv, isHtml, isJsonl, mdPreview, setMdPreview, viewMode, setViewMode, noDiff,
-  onDownload, canEdit, editing, saving, isModified, onEditToggle, onCancelEdit, infoSessionId,
+  onDownload, canEdit, editing, saving, isModified, onEditToggle, onCancelEdit, infoSessionId, onClose,
 }: {
   /** When set, shows the ⓘ file-info popover (session-relative path only). */
   infoSessionId?: string;
+  /** Shows a ✕ that closes the viewer. */
+  onClose?: () => void;
   path: string;
   selectedChanged?: ChangedFile;
   fileData: FileData | null;
@@ -1540,6 +1544,7 @@ function ViewerHeader({
   onEditToggle?: () => void;
   onCancelEdit?: () => void;
 }) {
+  const { downloadMax } = useTransferLimits();
   const name = path.split("/").pop() ?? path;
   const sizeText = fileData?.size != null ? humanBytes(fileData.size) : null;
   const isTextFile = !!fileData && !fileData.is_binary && !showImage && !showSqlite;
@@ -1722,7 +1727,7 @@ function ViewerHeader({
       {onDownload && (
         <button
           onClick={onDownload}
-          title={fileData?.size != null && fileData.size > MAX_TRANSFER_BYTES ? `Too large to download (>${MAX_TRANSFER_MB}MB)` : "Download file"}
+          title={fileData?.size != null && fileData.size > downloadMax ? `Too large to download (>${toMB(downloadMax)}MB)` : "Download file"}
           style={{
             marginLeft: 6, background: "transparent", border: "none", padding: "0 2px",
             cursor: "pointer", flexShrink: 0, lineHeight: 1, display: "flex", alignItems: "center",
@@ -1732,10 +1737,22 @@ function ViewerHeader({
             src={downloadIcon}
             style={{
               width: 14, height: 14,
-              filter: fileData?.size != null && fileData.size > MAX_TRANSFER_BYTES ? "invert(0.3)" : "invert(0.6)",
+              filter: fileData?.size != null && fileData.size > downloadMax ? "invert(0.3)" : "invert(0.6)",
             }}
           />
         </button>
+      )}
+      {onClose && (
+        <button
+          onClick={onClose}
+          title="Close file"
+          style={{
+            marginLeft: 6, background: "transparent", border: "none", padding: "0 4px",
+            cursor: "pointer", flexShrink: 0, lineHeight: 1, fontSize: 14, color: "var(--text-muted)",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; }}
+        >✕</button>
       )}
     </div>
   );
@@ -1854,8 +1871,10 @@ function RemoteTextView({ data, path, host }: { data: FileData; path: string; ho
 
 // ── FileViewerPane — standalone file viewer (used in main layout) ─────────
 
-export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full", noDiff, onDirtyChange, readOnly = false }: {
+export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full", noDiff, onDirtyChange, readOnly = false, onClose }: {
   sessionId: string;
+  /** Shows a close (✕) button in the header. Asks first when there are unsaved edits. */
+  onClose?: () => void;
   /** Admin read-only viewer: no editing (viewing / download still work). */
   readOnly?: boolean;
   path: string;
@@ -1973,8 +1992,9 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
   }, []);
 
   const onDownload = async () => {
-    if (fileData?.size != null && fileData.size > MAX_TRANSFER_BYTES) {
-      alert(`File is too large to download (${(fileData.size / 1024 / 1024).toFixed(1)} MB). Limit is ${MAX_TRANSFER_MB} MB.`);
+    const { downloadMax } = await loadTransferLimits();
+    if (fileData?.size != null && fileData.size > downloadMax) {
+      alert(`File is too large to download (${(fileData.size / 1024 / 1024).toFixed(1)} MB). Limit is ${toMB(downloadMax)} MB.`);
       return;
     }
     try { await downloadFile(sessionId, path); } catch (e) { alert(String(e)); }
@@ -2042,6 +2062,7 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
       <ViewerHeader
         path={path}
         infoSessionId={!otherWorktreeFile && !path.startsWith("/") ? sessionId : undefined}
+        onClose={onClose ? () => { if (!isModified || window.confirm("Discard unsaved changes and close this file?")) onClose(); } : undefined}
         selectedChanged={selectedChanged}
         fileData={fileData}
         showImage={showImage}
@@ -2628,8 +2649,8 @@ export function CodePane({
   const handleDownloadCwd = useCallback(async () => {
     setDlLoading(true);
     try {
-      const info = await getDirInfo(sessionId, "");
-      if (info.total_size > DOWNLOAD_MAX_MB * 1024 * 1024) {
+      const [info, { downloadMax }] = await Promise.all([getDirInfo(sessionId, ""), loadTransferLimits()]);
+      if (info.total_size > downloadMax) {
         setDlModal({ path: "", info });
       } else {
         const compress = info.total_size > DOWNLOAD_COMPRESS_MB * 1024 * 1024;

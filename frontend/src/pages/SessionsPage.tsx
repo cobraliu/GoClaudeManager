@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { loadTransferLimits } from "../lib/transferLimits";
 import { DownloadExclusionModal } from "../components/DownloadExclusionModal";
 import { useWindowSize } from "../lib/useWindowSize";
 import { usePageVisible } from "../hooks/usePageVisible";
@@ -1602,7 +1603,6 @@ export function SessionsPage({ username, onLogout, onSwitchToAdmin, onOpenTool, 
   }, [activeSessionMeta?.tool]);
 
   // Download-cwd exclusion modal state
-  const DOWNLOAD_MAX_MB = 100;
   const DOWNLOAD_COMPRESS_MB = 16;
   const [dlModal, setDlModal] = useState<{ sessionId: string; path: string; info: import("../api/sessionApi").DirInfoResponse } | null>(null);
   const [dlLoading, setDlLoading] = useState(false);
@@ -1610,8 +1610,8 @@ export function SessionsPage({ username, onLogout, onSwitchToAdmin, onOpenTool, 
   const handleDownloadCwd = async (s: SessionMeta) => {
     setDlLoading(true);
     try {
-      const info = await getDirInfo(s.id, "");
-      if (info.total_size > DOWNLOAD_MAX_MB * 1024 * 1024) {
+      const [info, { downloadMax }] = await Promise.all([getDirInfo(s.id, ""), loadTransferLimits()]);
+      if (info.total_size > downloadMax) {
         setDlModal({ sessionId: s.id, path: "", info });
       } else {
         const compress = info.total_size > DOWNLOAD_COMPRESS_MB * 1024 * 1024;
@@ -2663,19 +2663,16 @@ export function SessionsPage({ username, onLogout, onSwitchToAdmin, onOpenTool, 
       {active && activeSessionMeta && !isFileCentric && (
         <div
           onClick={() => {
-            if (codeOpen && codeFileView) {
-              setCodeFileView(null);
-            } else {
-              const next = !codeOpen;
-              setCodeOpen(next);
-              localStorage.setItem("codeOpen", next ? "1" : "0");
-              if (!next) setCodeFileView(null);
-            }
+            // Only shows / hides the file tree; an open file stays on the right
+            // (close it with the ✕ in its header).
+            const next = !codeOpen;
+            setCodeOpen(next);
+            localStorage.setItem("codeOpen", next ? "1" : "0");
           }}
-          title={codeOpen && codeFileView ? "Back to conversation" : codeOpen ? "Hide Code panel" : "Show Code panel"}
+          title={codeOpen ? "Hide file tree" : "Show file tree"}
           style={{
             width: 18, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-            background: "var(--bg-hover)", cursor: "pointer", fontSize: codeOpen && codeFileView ? 12 : 9,
+            background: "var(--bg-hover)", cursor: "pointer", fontSize: 9,
             color: "var(--text-faint)", borderLeft: codeOpen ? "none" : "1px solid var(--border)",
             borderRight: "1px solid var(--border)",
             userSelect: "none",
@@ -2684,7 +2681,7 @@ export function SessionsPage({ username, onLogout, onSwitchToAdmin, onOpenTool, 
           onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-surface)"; }}
           onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
         >
-          {codeOpen && codeFileView ? "←" : codeOpen ? "◀" : "▶"}
+          {codeOpen ? "◀" : "▶"}
         </div>
       )}
 
@@ -2809,6 +2806,7 @@ export function SessionsPage({ username, onLogout, onSwitchToAdmin, onOpenTool, 
                   path={codeFileView.path}
                   viewMode={codeFileView.viewMode}
                   noDiff={codeFileView.noDiff}
+                  onClose={() => setCodeFileView(null)}
                 />
               </div>
             )}

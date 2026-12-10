@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useTransferLimits, toMB } from "../lib/transferLimits";
 import {
   getDirInfo,
   downloadDirZip,
@@ -238,8 +239,6 @@ function TreeNode({
 
 // ── Main modal ────────────────────────────────────────────────────────────────
 
-const DOWNLOAD_MAX_MB = 100;
-
 interface Props {
   sessionId: string;
   /** Path being downloaded, relative to cwd. "" = cwd root. */
@@ -259,6 +258,8 @@ export function DownloadExclusionModal({
   const sizeMapRef = useRef<Map<string, number>>(new Map());
   const [, forceUpdate] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const { downloadMax } = useTransferLimits();
+  const DOWNLOAD_MAX_MB = toMB(downloadMax);
 
   // Seed sizeMap with top-level items on mount
   useEffect(() => {
@@ -293,7 +294,7 @@ export function DownloadExclusionModal({
   };
 
   const remaining = computeRemaining();
-  const tooLarge = remaining > DOWNLOAD_MAX_MB * 1024 * 1024;
+  const tooLarge = remaining > downloadMax;
 
   const handleDownload = async () => {
     setDownloading(true);

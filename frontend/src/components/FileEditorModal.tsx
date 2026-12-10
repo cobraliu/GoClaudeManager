@@ -5,6 +5,8 @@ import downloadIcon from "../assets/download.svg";
 import moveIcon from "../assets/move.svg";
 import renameIcon from "../assets/rename.svg";
 import { DownloadExclusionModal } from "./DownloadExclusionModal";
+import { FileHoverZone } from "./FileHoverCard";
+import { useTransferLimits, toMB } from "../lib/transferLimits";
 import { FileIcon, NewFolderIcon } from "./FileIcon";
 import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github-dark.css";
@@ -289,6 +291,7 @@ function TreeEntries({
           return (
             <div key={entry.path}>
               <div
+                data-fs-path={isRenaming ? undefined : entry.path}
                 className="tree-dir-row"
                 onClick={() =>
                   !isRenaming && !entry.is_skipped &&
@@ -389,6 +392,7 @@ function TreeEntries({
         return (
           <div
             key={entry.path}
+            data-fs-path={isRenaming ? undefined : entry.path}
             onClick={() => !isRenaming && isClickable && onOpen(entry)}
             style={{
               padding: `3px 8px 3px ${indent + 15}px`,
@@ -2025,8 +2029,11 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
   const [historySearchPath, setHistorySearchPath] = useState("");
 
-  const MAX_TRANSFER_MB = 16;
-  const MAX_TRANSFER_BYTES = MAX_TRANSFER_MB * 1024 * 1024;
+  // Admin-configured caps (download_max_size / upload_max_size).
+  const { downloadMax: DL_MAX_BYTES, uploadMax: UP_MAX_BYTES } = useTransferLimits();
+  const DL_MAX_MB = toMB(DL_MAX_BYTES);
+  const UP_MAX_MB = toMB(UP_MAX_BYTES);
+
 
   // Tree panel width (drag-resizable)
   const [treeWidth, setTreeWidth] = useState(260);
@@ -2116,14 +2123,14 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
   // Download / upload / mkdir handlers (after loadDir to avoid TDZ)
   const handleDownload = useCallback(async () => {
     if (!openFile) return;
-    if (openFile.size !== undefined && openFile.size > MAX_TRANSFER_BYTES) {
-      alert(`File is too large to download (${(openFile.size / 1024 / 1024).toFixed(1)} MB). Limit is ${MAX_TRANSFER_MB} MB.`);
+    if (openFile.size !== undefined && openFile.size > DL_MAX_BYTES) {
+      alert(`File is too large to download (${(openFile.size / 1024 / 1024).toFixed(1)} MB). Limit is ${DL_MAX_MB} MB.`);
       return;
     }
     try {
       await downloadFile(sessionId, openFile.path);
     } catch (e) { alert(String(e)); }
-  }, [openFile, sessionId]);
+  }, [openFile, sessionId, DL_MAX_BYTES]);
 
   const handleCreateDir = useCallback(async () => {
     const name = newDirName.trim();
@@ -2140,8 +2147,8 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
 
   const handleUpload = useCallback(async () => {
     if (!uploadPending) return;
-    if (uploadPending.size > MAX_TRANSFER_BYTES) {
-      alert(`File is too large to upload (${(uploadPending.size / 1024 / 1024).toFixed(1)} MB). Limit is ${MAX_TRANSFER_MB} MB.`);
+    if (uploadPending.size > UP_MAX_BYTES) {
+      alert(`File is too large to upload (${(uploadPending.size / 1024 / 1024).toFixed(1)} MB). Limit is ${UP_MAX_MB} MB.`);
       return;
     }
     setUploading(true);
@@ -2152,7 +2159,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setUploadDir("");
       await loadDir(uploadDir || "");
     } catch (e) { alert(String(e)); } finally { setUploading(false); }
-  }, [sessionId, uploadDir, uploadPending, loadDir]);
+  }, [sessionId, uploadDir, uploadPending, loadDir, UP_MAX_BYTES]);
 
   const handleRenameStart = useCallback((entry: FileEntry) => {
     setRenamingEntry(entry);
@@ -2179,7 +2186,6 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
     } catch (e) { alert(String(e)); }
   }, [sessionId, renamingEntry, renameValue, handleRenameCancel, loadDir]);
 
-  const DOWNLOAD_MAX_MB = 100;
   const DOWNLOAD_COMPRESS_MB = 16; // above this: zip with compression; below: direct/store
 
   // Download exclusion modal state
@@ -2191,7 +2197,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setDlLoading(true);
       try {
         const info = await getDirInfo(sessionId, entry.path);
-        if (info.total_size > DOWNLOAD_MAX_MB * 1024 * 1024) {
+        if (info.total_size > DL_MAX_BYTES) {
           setDlModal({ path: entry.path, info });
         } else {
           // Small dirs: store (no compression) for speed; large dirs: compress
@@ -2204,8 +2210,8 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
     }
     // File
     const sizeMB = entry.size != null ? entry.size / 1024 / 1024 : null;
-    if (sizeMB != null && sizeMB > DOWNLOAD_MAX_MB) {
-      alert(`File too large to download (${sizeMB.toFixed(1)}MB). Limit is ${DOWNLOAD_MAX_MB}MB.`);
+    if (sizeMB != null && sizeMB > DL_MAX_MB) {
+      alert(`File too large to download (${sizeMB.toFixed(1)}MB). Limit is ${DL_MAX_MB}MB.`);
       return;
     }
     // Large files (>16MB): zip-compress before downloading
@@ -2219,21 +2225,21 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
     try {
       await downloadFile(sessionId, entry.path);
     } catch (e) { alert(String(e)); }
-  }, [sessionId]);
+  }, [sessionId, DL_MAX_MB, DL_MAX_BYTES]);
 
   // Download entire cwd (for session card button wired via parent)
   const handleDownloadCwd = useCallback(async () => {
     setDlLoading(true);
     try {
       const info = await getDirInfo(sessionId, "");
-      if (info.total_size > DOWNLOAD_MAX_MB * 1024 * 1024) {
+      if (info.total_size > DL_MAX_BYTES) {
         setDlModal({ path: "", info });
       } else {
         await downloadDirZip(sessionId, "", []);
       }
     } catch (e) { alert(String(e)); }
     finally { setDlLoading(false); }
-  }, [sessionId]);
+  }, [sessionId, DL_MAX_BYTES]);
 
   const handleMoveStart = useCallback((entry: FileEntry) => {
     setMovingEntry(entry);
@@ -2729,18 +2735,18 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
                       >
                         Choose file
                       </button>
-                      <span style={{ fontSize: 10, color: uploadPending ? (uploadPending.size > MAX_TRANSFER_BYTES ? "var(--accent-red)" : "var(--text-secondary)") : "var(--text-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+                      <span style={{ fontSize: 10, color: uploadPending ? (uploadPending.size > UP_MAX_BYTES ? "var(--accent-red)" : "var(--text-secondary)") : "var(--text-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
                         {uploadPending ? `${uploadPending.name} (${formatSize(uploadPending.size)})` : "No file chosen"}
                       </span>
                       <input ref={uploadInputRef} type="file" style={{ display: "none" }} onChange={(e) => setUploadPending(e.target.files?.[0] ?? null)} />
                     </div>
-                    {uploadPending && uploadPending.size > MAX_TRANSFER_BYTES && (
-                      <span style={{ fontSize: 10, color: "var(--accent-red)" }}>File exceeds {MAX_TRANSFER_MB}MB limit</span>
+                    {uploadPending && uploadPending.size > UP_MAX_BYTES && (
+                      <span style={{ fontSize: 10, color: "var(--accent-red)" }}>File exceeds {UP_MAX_MB}MB limit</span>
                     )}
                     <div style={{ display: "flex", gap: 4 }}>
                       <button
                         onClick={handleUpload}
-                        disabled={!uploadPending || uploadPending.size > MAX_TRANSFER_BYTES || uploading}
+                        disabled={!uploadPending || uploadPending.size > UP_MAX_BYTES || uploading}
                         style={{ background: "var(--accent-blue)", color: "#fff", fontSize: 10, padding: "2px 10px", flex: 1 }}
                       >
                         {uploading ? "Uploading…" : "Upload"}
@@ -2827,26 +2833,28 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
               ) : null
             ) : (
               <>
-                <TreeEntries
-                  entries={tree[""]?.entries ?? []}
-                  tree={tree}
-                  depth={0}
-                  openPath={openFile?.path ?? null}
-                  onToggle={toggleDir}
-                  onOpen={openFileHandler}
-                  onNewFileInDir={startCreating}
-                  renamingPath={renamingEntry?.path ?? null}
-                  renameValue={renameValue}
-                  onRenameStart={handleRenameStart}
-                  onRenameChange={setRenameValue}
-                  onRenameCommit={handleRenameCommit}
-                  onRenameCancel={handleRenameCancel}
-                  onMoveStart={handleMoveStart}
-                  onDownloadEntry={handleDownloadEntry}
-                  onListArchive={handleListArchive}
-                  onExtractArchive={handleExtractArchive}
-                  onFileHistory={handleFileHistory}
-                />
+                <FileHoverZone sessionId={sessionId}>
+                  <TreeEntries
+                    entries={tree[""]?.entries ?? []}
+                    tree={tree}
+                    depth={0}
+                    openPath={openFile?.path ?? null}
+                    onToggle={toggleDir}
+                    onOpen={openFileHandler}
+                    onNewFileInDir={startCreating}
+                    renamingPath={renamingEntry?.path ?? null}
+                    renameValue={renameValue}
+                    onRenameStart={handleRenameStart}
+                    onRenameChange={setRenameValue}
+                    onRenameCommit={handleRenameCommit}
+                    onRenameCancel={handleRenameCancel}
+                    onMoveStart={handleMoveStart}
+                    onDownloadEntry={handleDownloadEntry}
+                    onListArchive={handleListArchive}
+                    onExtractArchive={handleExtractArchive}
+                    onFileHistory={handleFileHistory}
+                  />
+                </FileHoverZone>
                 {tree[""]?.loading && (
                   <div style={{ padding: 12, color: "var(--text-faint)", fontSize: 12 }}>Loading…</div>
                 )}
@@ -2982,10 +2990,10 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
                   {!openFile.isSqlite && (
                     <button
                       onClick={handleDownload}
-                      title={openFile.size !== undefined && openFile.size > MAX_TRANSFER_BYTES ? `Too large to download (>${MAX_TRANSFER_MB}MB)` : "Download file"}
+                      title={openFile.size !== undefined && openFile.size > DL_MAX_BYTES ? `Too large to download (>${DL_MAX_MB}MB)` : "Download file"}
                       style={{ background: "transparent", border: "none", padding: "0 2px", cursor: "pointer", flexShrink: 0, lineHeight: 1, display: "flex", alignItems: "center" }}
                     >
-                      <img src={downloadIcon} style={{ width: 14, height: 14, filter: openFile.size !== undefined && openFile.size > MAX_TRANSFER_BYTES ? "invert(0.3)" : "invert(0.6)" }} />
+                      <img src={downloadIcon} style={{ width: 14, height: 14, filter: openFile.size !== undefined && openFile.size > DL_MAX_BYTES ? "invert(0.3)" : "invert(0.6)" }} />
                     </button>
                   )}
                 </div>

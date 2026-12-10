@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { loadTransferLimits } from "../lib/transferLimits";
 import { PdfPages } from "../components/PdfPages";
 import { FileInfoButton } from "../components/FileInfoButton";
 import hljs from "highlight.js/lib/common";
@@ -4497,8 +4498,8 @@ function MobileFileBrowserPanel({
   const handleDownloadZip = useCallback(async () => {
     setZipBusy(true);
     try {
-      const info = await getDirInfo(sessionId, "");
-      if (info.total_size > 100 * 1024 * 1024) {
+      const [info, { downloadMax }] = await Promise.all([getDirInfo(sessionId, ""), loadTransferLimits()]);
+      if (info.total_size > downloadMax) {
         setDlModalInfo(info);
       } else {
         const compress = info.total_size > 16 * 1024 * 1024;
