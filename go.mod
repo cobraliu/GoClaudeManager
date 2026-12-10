@@ -1,6 +1,6 @@
 module github.com/loki/goclaudemanager
 
-go 1.26.3
+go 1.25.5
 
 require (
 	github.com/apache/arrow-go/v18 v18.6.0
@@ -14,7 +14,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.6
 	golang.org/x/sync v0.20.0
 	golang.org/x/sys v0.45.0
-	google.golang.org/api v0.282.0
+	google.golang.org/api v0.280.0
 	modernc.org/sqlite v1.51.0
 )
 
@@ -43,7 +43,7 @@ require (
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/s2a-go v0.1.9 // indirect
-	github.com/googleapis/enterprise-certificate-proxy v0.3.16 // indirect
+	github.com/googleapis/enterprise-certificate-proxy v0.3.15 // indirect
 	github.com/googleapis/gax-go/v2 v2.22.0 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/kevinburke/ssh_config v1.2.0 // indirect

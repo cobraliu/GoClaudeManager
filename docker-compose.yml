@@ -1,0 +1,46 @@
+# GoClaudeManager — container deployment.
+#
+#   cp .env.example .env    # then adjust (user ids, ports, proxy, arch)
+#   docker compose up -d --build
+#   docker compose logs -f
+#
+# The image is generic; everything deployment-specific lives here / in .env.
+# Note: ${HOME} below is the HOST's home (compose interpolates host env); the
+# container's home is /home/${USERNAME}.
+services:
+  gocm:
+    image: gocm:latest
+    build:
+      context: .
+      args:
+        USERNAME: ${USERNAME:?set USERNAME in .env}
+        USER_UID: ${USER_UID:?set USER_UID in .env}
+        USER_GID: ${USER_GID:?set USER_GID in .env}
+        APT_MIRROR: ${APT_MIRROR:-}
+    container_name: gocm
+    restart: unless-stopped
+    # Host networking: 127.0.0.1 in the container is the host, so
+    # PROXY_UPSTREAM is written exactly as on the host, and WEB_PORT /
+    # PROXY_PORT are the ports restart.sh listens on directly on the host.
+    network_mode: host
+    environment:
+      PROXY_UPSTREAM: ${PROXY_UPSTREAM:-http://127.0.0.1:7897}
+      WEB_PORT: ${WEB_PORT:-19099}
+      PROXY_PORT: ${PROXY_PORT:-19098}
+      HOME: /home/${USERNAME}
+    volumes:
+      # gocm's db + state (ownership is fixed up at start if it doesn't match)
+      - gocm-data:/app/data
+      # data/run IS the container user's home: .claude, .claude.json,
+      # .foxy-switcher, shell history … all persist on the host.
+      - ./data/run:/home/${USERNAME}
+      # projects, reachable as ~/Projs inside the container
+      - ${PROJECTS_DIR:-./workspace}:/home/${USERNAME}/Projs
+      - ${WORKSPACE_DIR:-./workspace}:/workspace
+      - ${HOME}/.ssh:/home/${USERNAME}/.ssh:ro
+      # foxy-switcher binary for this machine's arch (must be +x on the host)
+      - ./data/run/foxy-switcher-linux-${FOXY_ARCH:-amd64}:/usr/local/bin/foxy-switcher:ro
+
+volumes:
+  gocm-data:
+    name: ${DATA_VOLUME:-gocm-data}

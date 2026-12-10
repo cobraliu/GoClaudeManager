@@ -1,0 +1,16 @@
+.git
+.Trash-0
+.workbuddy
+bin
+data
+run
+docs
+frontend/node_modules
+**/*.log
+Dockerfile
+.dockerignore
+.env
+.env.example
+docker-compose.yml
+workspace
+.hot
