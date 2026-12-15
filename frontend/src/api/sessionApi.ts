@@ -2769,3 +2769,37 @@ export const OPEN_SESSION_EVENT = "cm-open-session";
 export function requestOpenSession(id: string) {
   window.dispatchEvent(new CustomEvent(OPEN_SESSION_EVENT, { detail: { id } }));
 }
+
+// ── Per-session token usage (GET /{id}/token-usage) ──────────────────────────
+
+export interface TokenTotals {
+  input: number;
+  output: number;
+  cache_creation: number;
+  cache_read: number;
+  total: number;
+  messages: number;
+}
+export interface TokenModelTotals extends TokenTotals { model: string }
+export interface TokenDay extends TokenTotals { date: string; models: TokenModelTotals[] }
+export interface SessionTokenUsage {
+  /** computing: nothing stored yet; refreshing: stored numbers, update running; ready: current. */
+  status: "computing" | "refreshing" | "ready";
+  computed_at: string | null;
+  error?: string;
+  total: TokenTotals;
+  week: TokenTotals;
+  week_models: TokenModelTotals[];
+  days: TokenDay[];
+  models: TokenModelTotals[];
+  first_at: string | null;
+  last_at: string | null;
+  files: number;
+  subagents: number;
+}
+
+export function getSessionTokenUsage(sessionId: string): Promise<SessionTokenUsage> {
+  // Minutes east of UTC, so "today" and day boundaries follow the browser's zone.
+  const tz = -new Date().getTimezoneOffset();
+  return request<SessionTokenUsage>(`/api/sessions/${sessionId}/token-usage?tz_offset=${tz}`);
+}

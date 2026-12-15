@@ -21,6 +21,7 @@ import {
   DRAFT_CLEANUP_MS,
 } from "../lib/sessionInputPersist";
 import { PromptHistoryPopover } from "./PromptHistoryPopover";
+import { TokenUsageModal } from "./TokenUsageModal";
 import { copyTextDetect, selectElementContents } from "../lib/copyText";
 import { usePageVisible } from "../hooks/usePageVisible";
 import { IconClipboard, IconWrench, IconEdit, IconRefresh, IconWarning, IconFile, IconAttach } from "./icons";
@@ -4293,6 +4294,7 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
   // Live height of the chat pane, used to cap the pinned AUQ at half of it.
   const [paneHeight, setPaneHeight] = useState(0);
   const stickToBottom = useRef(true);
+  const [showTokenUsage, setShowTokenUsage] = useState(false);
   const loadMoreAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -5526,14 +5528,15 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
           onIndex={(i) => setLightbox((l) => (l ? { ...l, index: i } : l))}
         />
       )}
-      {/* Load more banner */}
-      {canLoadMore && (
+      {/* Load more banner (+ session token Usage) */}
+      {(canLoadMore || displayEntries.length > 0) && (
         <div style={{
           padding: "5px 12px", background: "var(--bg-surface)",
           borderBottom: "1px solid var(--bg-hover)",
           display: "flex", alignItems: "center", justifyContent: "center", gap: 10,
           flexShrink: 0, fontSize: 12, color: "var(--text-muted)",
         }}>
+          {canLoadMore && (<>
           <span>{oldestOffset} earlier entries not shown</span>
           <button
             onClick={() => void loadOlder()}
@@ -5542,8 +5545,17 @@ export function ConversationPane({ sessionId, projectName, sessionName, tool, co
           >
             {loadingMore ? "Loading…" : "↑ Load more"}
           </button>
+          </>)}
+          <button
+            onClick={() => setShowTokenUsage(true)}
+            title="Token usage of this session: all time, last 7 days, per day"
+            style={{ background: "var(--border)", color: "var(--text-secondary)", fontSize: 11, padding: "3px 12px", border: "1px solid var(--text-faintest)", borderRadius: 4, cursor: "pointer" }}
+          >
+            Usage
+          </button>
         </div>
       )}
+      {showTokenUsage && <TokenUsageModal sessionId={sessionId} onClose={() => setShowTokenUsage(false)} />}
 
       {/* Session-level sub-agent overview (collapsible) */}
       <SubagentOverview sessionId={sessionId} subagents={subagents} />

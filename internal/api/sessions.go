@@ -49,6 +49,7 @@ func sessionsRouter(d Deps) http.Handler {
 		r.Get("/{id}/auqs", func(w http.ResponseWriter, r *http.Request) { listAUQs(d, w, r) })
 		r.Get("/{id}/tasks", func(w http.ResponseWriter, r *http.Request) { listTasks(d, w, r) })
 		r.Get("/{id}/conversation", func(w http.ResponseWriter, r *http.Request) { getConversation(d, w, r) })
+		r.Get("/{id}/token-usage", func(w http.ResponseWriter, r *http.Request) { sessionTokenUsage(d, w, r) })
 
 		// Session-scoped code, git, and filesystem routes (ported in parallel).
 		registerCodeRoutes(r, d)
