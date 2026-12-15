@@ -12,7 +12,6 @@ import (
 	"math"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -353,8 +352,7 @@ func serveFileContent(w http.ResponseWriter, r *http.Request, target string, inf
 	// previews). The browser revalidates each time; unchanged → 304 via ETag.
 	w.Header().Set("Cache-Control", "private, no-cache")
 	if download {
-		encoded := url.PathEscape(filepath.Base(target))
-		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+encoded)
+		w.Header().Set("Content-Disposition", attachmentDisposition(filepath.Base(target)))
 	}
 	if httpgz.Serve(w, r, f, info.Size(), info.ModTime(), w.Header().Get("ETag")) {
 		return
@@ -1251,7 +1249,7 @@ func fsDownloadZip(d Deps, w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, filepath.Base(target)))
+		w.Header().Set("Content-Disposition", attachmentDisposition(filepath.Base(target)+".zip"))
 		zw := zip.NewWriter(w)
 		method := zip.Deflate
 		if !compress {
@@ -1322,7 +1320,7 @@ func fsDownloadZip(d Deps, w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, dirname))
+	w.Header().Set("Content-Disposition", attachmentDisposition(dirname+".zip"))
 	zw := zip.NewWriter(w)
 	method := zip.Deflate
 	if !compress {

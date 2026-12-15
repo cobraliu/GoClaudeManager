@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 
@@ -45,10 +44,9 @@ func resolveTranscriptRoots(d Deps, s *model.Session) (jsonlPath, siblingDir, me
 	return jsonlPath, siblingDir, memoryDir, chatSID, true
 }
 
-// attachmentDisposition sets a UTF-8 attachment filename (RFC 5987), mirroring
-// the encoding used by serveFileContent (files.go).
-func attachmentDisposition(w http.ResponseWriter, name string) {
-	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+// setAttachment sets a UTF-8-safe attachment filename (see attachmentDisposition).
+func setAttachment(w http.ResponseWriter, name string) {
+	w.Header().Set("Content-Disposition", attachmentDisposition(name))
 }
 
 // GET /{id}/conversation/download — stream the raw <sid>.jsonl as an attachment.
@@ -75,7 +73,7 @@ func conversationDownload(d Deps, w http.ResponseWriter, r *http.Request) {
 	}
 	name := chatSID + ".jsonl"
 	w.Header().Set("Content-Type", "application/x-ndjson")
-	attachmentDisposition(w, name)
+	setAttachment(w, name)
 	if httpgz.Serve(w, r, f, info.Size(), info.ModTime(), "") {
 		return
 	}
@@ -136,7 +134,7 @@ func conversationBundle(d Deps, w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
-	attachmentDisposition(w, chatSID+"-bundle.zip")
+	setAttachment(w, chatSID+"-bundle.zip")
 	zw := zip.NewWriter(w)
 	for _, it := range items {
 		fw, err := zw.CreateHeader(&zip.FileHeader{Name: it.rel, Method: zip.Deflate})

@@ -1019,17 +1019,26 @@ export async function downloadFile(sessionId: string, path: string): Promise<voi
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Filename from Content-Disposition. Prefers the RFC 5987 filename* (UTF-8,
+// percent-encoded): fetch() exposes header bytes as Latin-1, so a raw
+// non-ASCII filename="…" would come back as mojibake.
+function dispositionName(resp: Response, fallbackName: string): string {
+  const cd = resp.headers.get("Content-Disposition") || "";
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (star) {
+    try { return decodeURIComponent(star[1].trim()); } catch { /* fall through */ }
+  }
+  const plain = /filename="([^"]*)"|filename=([^";]+)/i.exec(cd);
+  const p = plain ? (plain[1] ?? plain[2]).trim() : "";
+  return p && /^[\x20-\x7e]+$/.test(p) ? p : fallbackName;
+}
+
 // Trigger a browser "save as" for a fetched response, honoring the server's
 // Content-Disposition filename when present, else `fallbackName`.
 async function triggerBlobDownload(resp: Response, fallbackName: string): Promise<void> {
   if (resp.status === 401) { localStorage.removeItem("token"); window.location.reload(); throw new Error("unauthorized"); }
   if (!resp.ok) throw new Error(await resp.text().catch(() => `HTTP ${resp.status}`));
-  let name = fallbackName;
-  const cd = resp.headers.get("Content-Disposition") || "";
-  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-  const plain = /filename="?([^";]+)"?/i.exec(cd);
-  if (star) name = decodeURIComponent(star[1]);
-  else if (plain) name = plain[1];
+  const name = dispositionName(resp, fallbackName);
   const blob = await resp.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -1186,9 +1195,7 @@ async function _triggerZipDownload(resp: Response, fallbackName: string): Promis
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const cd = resp.headers.get("Content-Disposition") || "";
-  const match = cd.match(/filename="([^"]+)"/);
-  a.download = match ? match[1] : fallbackName + ".zip";
+  a.download = dispositionName(resp, fallbackName + ".zip");
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

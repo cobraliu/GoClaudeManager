@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -223,7 +222,7 @@ func remoteMedia(d Deps, w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("download") == "1" {
 		// Relay as a download: the browser saves the file the server streams
 		// from the remote host over SFTP (Range still works, so resumable).
-		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(path.Base(p)))
+		w.Header().Set("Content-Disposition", attachmentDisposition(path.Base(p)))
 	}
 	if httpgz.Serve(w, r, st, st.Info.Size(), st.Info.ModTime(), w.Header().Get("ETag")) {
 		return
