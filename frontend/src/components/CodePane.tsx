@@ -2646,19 +2646,27 @@ export function CodePane({
   // Download exclusion modal state
   const [dlModal, setDlModal] = useState<{ path: string; info: DirInfoResponse } | null>(null);
   const [dlLoading, setDlLoading] = useState(false);
-  const handleDownloadCwd = useCallback(async () => {
+  // Zip-download a directory ("" = cwd) or a single file. Directories over the
+  // admin cap open the exclusion picker instead. forceCompress: always deflate
+  // (the explicit "Download as zip" action); otherwise only large trees are.
+  const downloadAsZip = useCallback(async (path: string, isDir: boolean, forceCompress: boolean) => {
     setDlLoading(true);
     try {
-      const [info, { downloadMax }] = await Promise.all([getDirInfo(sessionId, ""), loadTransferLimits()]);
-      if (info.total_size > downloadMax) {
-        setDlModal({ path: "", info });
-      } else {
-        const compress = info.total_size > DOWNLOAD_COMPRESS_MB * 1024 * 1024;
-        await downloadDirZip(sessionId, "", [], compress);
+      if (!isDir) {
+        await downloadDirZip(sessionId, path, [], true);
+        return;
       }
-    } catch (e) { alert(String(e)); }
+      const [info, { downloadMax }] = await Promise.all([getDirInfo(sessionId, path), loadTransferLimits()]);
+      if (info.total_size > downloadMax) {
+        setDlModal({ path, info });
+      } else {
+        const compress = forceCompress || info.total_size > DOWNLOAD_COMPRESS_MB * 1024 * 1024;
+        await downloadDirZip(sessionId, path, [], compress);
+      }
+    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
     finally { setDlLoading(false); }
   }, [sessionId]);
+  const handleDownloadCwd = useCallback(() => downloadAsZip("", true, false), [downloadAsZip]);
   // Context menu (on tree entries)
   const [ctxMenu, setCtxMenu] = useState<{ entry: FileEntry; x: number; y: number } | null>(null);
   // Rename / move / delete / git-history modals
@@ -2977,7 +2985,6 @@ export function CodePane({
   // Context-menu actions
   const onEntryContextMenu = useCallback((e: React.MouseEvent, entry: FileEntry) => {
     e.preventDefault(); e.stopPropagation();
-    if (readOnly && entry.type === "dir") return; // nothing to offer
     setCtxMenu({ entry, x: e.clientX, y: e.clientY });
   }, [readOnly]);
 
@@ -3325,6 +3332,14 @@ export function CodePane({
           {ctxMenu.entry.type === "file" && (
             <CtxItem label="Git history" onClick={() => { openGitHistory(ctxMenu.entry.path); setCtxMenu(null); }} />
           )}
+          <CtxItem
+            label={dlLoading ? "Preparing zip…" : "Download as zip"}
+            onClick={() => {
+              const { path, type } = ctxMenu.entry;
+              setCtxMenu(null);
+              if (!dlLoading) void downloadAsZip(path, type === "dir", true);
+            }}
+          />
           {!readOnly && (<>
           <div style={{ height: 1, background: "var(--bg-hover)", margin: "3px 0" }} />
           <CtxItem
