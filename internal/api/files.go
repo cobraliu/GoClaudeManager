@@ -1,10 +1,7 @@
 package api
 
 import (
-	"archive/tar"
 	"archive/zip"
-	"compress/bzip2"
-	"compress/gzip"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -51,13 +48,6 @@ var filesImageExts = map[string]struct{}{
 // filesSqliteExts mirrors files.py SQLITE_EXTENSIONS.
 var filesSqliteExts = map[string]struct{}{
 	".db": {}, ".sqlite": {}, ".sqlite3": {}, ".db3": {},
-}
-
-// archive suffixes (longest-first matters for stem stripping); mirrors
-// files.py ARCHIVE_EXTENSIONS_SUFFIX.
-var filesArchiveSuffixes = []string{
-	".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz",
-	".tar", ".zip", ".gz", ".bz2", ".xz",
 }
 
 // _IMAGE_FILENAME_RE — 32-hex uuid + image extension. Load-bearing
@@ -135,16 +125,6 @@ func filesExtLower(name string) string { return strings.ToLower(filepath.Ext(nam
 func filesIsSqliteName(name string) bool {
 	_, ok := filesSqliteExts[filesExtLower(name)]
 	return ok
-}
-
-func filesIsArchiveName(name string) bool {
-	n := strings.ToLower(name)
-	for _, s := range filesArchiveSuffixes {
-		if strings.HasSuffix(n, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // ── POST /{id}/fs/dirstat ────────────────────────────────────────────────────
@@ -525,85 +505,12 @@ func fsArchiveList(d Deps, w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "archive too large (>100MB)")
 		return
 	}
-	entries := listArchiveEntries(target)
+	entries, err := listArchive(target)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": nonNilSlice(entries), "total": len(entries)})
-}
-
-// listArchiveEntries returns paths inside an archive (no extraction), capped at
-// filesArchiveMaxEnts. Mirrors files.py _list_archive_entries.
-func listArchiveEntries(path string) []string {
-	n := strings.ToLower(filepath.Base(path))
-	var entries []string
-	switch {
-	case strings.HasSuffix(n, ".zip"):
-		zr, err := zip.OpenReader(path)
-		if err == nil {
-			defer zr.Close()
-			for _, f := range zr.File {
-				entries = append(entries, f.Name)
-				if len(entries) >= filesArchiveMaxEnts {
-					break
-				}
-			}
-		}
-	case isTarName(n):
-		f, err := os.Open(path)
-		if err == nil {
-			defer f.Close()
-			if tr, derr := tarReader(f, n); derr == nil {
-				for {
-					hdr, terr := tr.Next()
-					if terr != nil {
-						break
-					}
-					entries = append(entries, hdr.Name)
-					if len(entries) >= filesArchiveMaxEnts {
-						break
-					}
-				}
-			}
-		}
-	case strings.HasSuffix(n, ".gz"):
-		entries = []string{filepath.Base(path)[:len(filepath.Base(path))-3]}
-	case strings.HasSuffix(n, ".bz2"):
-		entries = []string{filepath.Base(path)[:len(filepath.Base(path))-4]}
-	case strings.HasSuffix(n, ".xz"):
-		entries = []string{filepath.Base(path)[:len(filepath.Base(path))-3]}
-	}
-	if len(entries) > filesArchiveMaxEnts {
-		entries = entries[:filesArchiveMaxEnts]
-	}
-	return entries
-}
-
-func isTarName(lower string) bool {
-	for _, s := range []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar"} {
-		if strings.HasSuffix(lower, s) {
-			return true
-		}
-	}
-	return false
-}
-
-// tarReader wraps r in the proper decompressor for a tar archive named (lower).
-func tarReader(r io.Reader, lower string) (*tar.Reader, error) {
-	switch {
-	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return nil, err
-		}
-		return tar.NewReader(gz), nil
-	case strings.HasSuffix(lower, ".tar.bz2"), strings.HasSuffix(lower, ".tbz2"):
-		return tar.NewReader(bzip2.NewReader(r)), nil
-	case strings.HasSuffix(lower, ".tar.xz"), strings.HasSuffix(lower, ".txz"):
-		// xz decompression requires a third-party module not available in this
-		// build; .tar.xz / .txz are not supported here.
-		return nil, fmt.Errorf("xz-compressed archives are not supported")
-	case strings.HasSuffix(lower, ".tar"):
-		return tar.NewReader(r), nil
-	}
-	return nil, fmt.Errorf("not a tar archive")
 }
 
 // ── POST /{id}/fs/mkdir ──────────────────────────────────────────────────────
@@ -1016,16 +923,10 @@ func fsExtract(d Deps, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build stem: strip the first matching known archive suffix.
+	// Build stem: strip the archive suffix.
 	name := filepath.Base(target)
-	stem := name
-	lower := strings.ToLower(name)
-	for _, sfx := range []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".gz", ".bz2", ".xz", ".zip"} {
-		if strings.HasSuffix(lower, sfx) {
-			stem = name[:len(name)-len(sfx)]
-			break
-		}
-	}
+	af, _ := arcFormatOf(name)
+	stem := name[:len(name)-len(af.Suffix)]
 	ts := time.Now().Unix()
 	parent := filepath.Dir(target)
 	destName := fmt.Sprintf("%s-%d", stem, ts)
@@ -1045,140 +946,6 @@ func fsExtract(d Deps, w http.ResponseWriter, r *http.Request) {
 	}
 	rel := filesRelTo(s.Cwd, dest)
 	writeJSON(w, http.StatusOK, map[string]any{"output_dir": rel})
-}
-
-// extractArchive extracts src into dest (created fresh). Mirrors files.py
-// _extract_archive, including the tar safety filter (skip absolute paths and
-// any member containing "..").
-func extractArchive(src, dest string) error {
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return err
-	}
-	n := strings.ToLower(filepath.Base(src))
-	switch {
-	case strings.HasSuffix(n, ".zip"):
-		return extractZip(src, dest)
-	case isTarName(n):
-		f, err := os.Open(src)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		tr, err := tarReader(f, n)
-		if err != nil {
-			return err
-		}
-		for {
-			hdr, terr := tr.Next()
-			if terr == io.EOF {
-				break
-			}
-			if terr != nil {
-				return terr
-			}
-			if filepath.IsAbs(hdr.Name) || strings.Contains(hdr.Name, "..") {
-				continue
-			}
-			outPath := filepath.Join(dest, hdr.Name)
-			// Defense-in-depth: ensure the member stays under dest.
-			if outPath != dest && !strings.HasPrefix(outPath, dest+string(os.PathSeparator)) {
-				continue
-			}
-			switch hdr.Typeflag {
-			case tar.TypeDir:
-				if err := os.MkdirAll(outPath, 0o755); err != nil {
-					return err
-				}
-			case tar.TypeReg, tar.TypeRegA:
-				if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-					return err
-				}
-				out, err := os.Create(outPath)
-				if err != nil {
-					return err
-				}
-				if _, err := io.Copy(out, tr); err != nil {
-					out.Close()
-					return err
-				}
-				out.Close()
-			}
-		}
-		return nil
-	case strings.HasSuffix(n, ".gz"):
-		return extractSingle(src, filepath.Join(dest, filepath.Base(src)[:len(filepath.Base(src))-3]), func(r io.Reader) (io.Reader, error) {
-			return gzip.NewReader(r)
-		})
-	case strings.HasSuffix(n, ".bz2"):
-		return extractSingle(src, filepath.Join(dest, filepath.Base(src)[:len(filepath.Base(src))-4]), func(r io.Reader) (io.Reader, error) {
-			return bzip2.NewReader(r), nil
-		})
-	case strings.HasSuffix(n, ".xz"):
-		return fmt.Errorf("xz-compressed archives are not supported")
-	}
-	return fmt.Errorf("unsupported archive: %s", filepath.Base(src))
-}
-
-func extractZip(src, dest string) error {
-	zr, err := zip.OpenReader(src)
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
-	for _, f := range zr.File {
-		if filepath.IsAbs(f.Name) || strings.Contains(f.Name, "..") {
-			continue
-		}
-		outPath := filepath.Join(dest, f.Name)
-		if outPath != dest && !strings.HasPrefix(outPath, dest+string(os.PathSeparator)) {
-			continue
-		}
-		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(outPath, 0o755); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			return err
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return err
-		}
-		out, err := os.Create(outPath)
-		if err != nil {
-			rc.Close()
-			return err
-		}
-		if _, err := io.Copy(out, rc); err != nil {
-			out.Close()
-			rc.Close()
-			return err
-		}
-		out.Close()
-		rc.Close()
-	}
-	return nil
-}
-
-func extractSingle(src, outPath string, wrap func(io.Reader) (io.Reader, error)) error {
-	f, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	rd, err := wrap(f)
-	if err != nil {
-		return err
-	}
-	out, err := os.Create(outPath)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = io.Copy(out, rd)
-	return err
 }
 
 // ── POST /{id}/fs/download-zip ───────────────────────────────────────────────

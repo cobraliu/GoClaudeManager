@@ -101,10 +101,11 @@ function isCsvFile(name: string) { const e = name.split(".").pop()?.toLowerCase(
 function isJsonlFile(name: string) { return name.split(".").pop()?.toLowerCase() === "jsonl"; }
 function csvDelimiter(name: string) { return name.split(".").pop()?.toLowerCase() === "tsv" ? "\t" : ","; }
 
-const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "bz2", "xz", "tgz", "tbz2", "txz", "7z", "rar"]);
+// Keep in sync with arcFormats in internal/api/archive.go.
+const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "bz2", "xz", "zst", "lz4", "lzma", "tgz", "tbz", "tbz2", "txz", "tzst", "7z", "rar"]);
 function isArchiveFile(name: string) {
   const lower = name.toLowerCase();
-  if (lower.endsWith(".tar.gz") || lower.endsWith(".tar.bz2") || lower.endsWith(".tar.xz")) return true;
+  if (lower.endsWith(".7z.001")) return true;
   return ARCHIVE_EXTS.has(lower.split(".").pop() ?? "");
 }
 

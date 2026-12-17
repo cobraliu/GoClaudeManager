@@ -102,10 +102,11 @@ var skipDirsMarked = map[string]struct{}{
 	".mypy_cache": {}, ".pytest_cache": {}, ".ruff_cache": {}, "dist": {}, ".next": {},
 }
 
-// archiveSuffixes mirrors files.py ARCHIVE_EXTENSIONS_SUFFIX.
+// archiveSuffixes: keep in sync with api.arcFormats (internal/api/archive.go).
 var archiveSuffixes = []string{
-	".zip", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz",
-	".tar", ".gz", ".bz2", ".xz",
+	".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tbz", ".tar.xz", ".txz",
+	".tar.zst", ".tzst", ".tar.lz4", ".tar.lzma", ".tar", ".zip",
+	".7z.001", ".7z", ".rar", ".gz", ".bz2", ".xz", ".zst", ".lz4", ".lzma",
 }
 
 // ── Errors ─────────────────────────────────────────────────────────────────
