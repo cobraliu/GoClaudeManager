@@ -128,10 +128,19 @@ func remoteFile(d Deps, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeJSON(w, http.StatusOK, fileViewResponse(d, p, raw, info.Size, info.Mtime, info.Truncated))
+}
+
+// fileViewResponse builds the FileData JSON the frontend CodeViewer renders
+// (no diff) from a file's leading bytes: binary detection, UTF-8 repair,
+// language by extension, and the admin's line-mode truncation. readTruncated =
+// the caller read only a prefix (bytes cap). Used by the remote file view and
+// the session File viewer.
+func fileViewResponse(d Deps, p string, raw []byte, size int64, mtime any, readTruncated bool) map[string]any {
 	resp := map[string]any{
 		"path":          p,
-		"size":          info.Size,
-		"mtime":         info.Mtime,
+		"size":          size,
+		"mtime":         mtime,
 		"added_lines":   []int{},
 		"removed_lines": []int{},
 		"diff_raw":      "",
@@ -146,18 +155,17 @@ func remoteFile(d Deps, w http.ResponseWriter, r *http.Request) {
 		resp["is_binary"] = true
 		resp["content"] = ""
 		resp["language"] = "binary"
-		writeJSON(w, http.StatusOK, resp)
-		return
+		return resp
 	}
 
 	content := decodeReplaceBytes(raw)
 	lines := splitLinesPy(content)
 	totalLines := len(lines)
-	truncated, truncatedBy := info.Truncated, ""
+	truncated, truncatedBy := readTruncated, ""
 	if truncated {
 		truncatedBy = "bytes"
 	}
-	if mode == fsutil.FileViewerModeLines {
+	if d.Cfg.FileViewerMode() == fsutil.FileViewerModeLines {
 		if maxLines := d.Cfg.FileViewerMaxLines(); totalLines > maxLines {
 			truncated, truncatedBy = true, "lines"
 			lines = lines[:maxLines]
@@ -178,7 +186,7 @@ func remoteFile(d Deps, w http.ResponseWriter, r *http.Request) {
 	if truncated {
 		resp["truncated_by"] = truncatedBy
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return resp
 }
 
 // GET /api/remote/media?host=&path=<absolute>&token=[&download=1] — streams a

@@ -26,6 +26,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/loki/goclaudemanager/internal/auth"
+	"github.com/loki/goclaudemanager/internal/fsutil"
 	"github.com/loki/goclaudemanager/internal/model"
 )
 
@@ -304,4 +305,40 @@ func mediaViewRawHandler(d Deps, w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Disposition", attachmentDisposition(filepath.Base(p)))
 	}
 	http.ServeContent(w, r, filepath.Base(p), info.ModTime(), f)
+}
+
+// mediaViewFileHandler: GET /{id}/media-view/file?path= — a text file as the
+// FileData JSON the FILES pane's viewers render (syntax highlight, markdown…).
+// Read cap: the admin's byte limit in bytes mode, else 16MB like remote files.
+func mediaViewFileHandler(d Deps, w http.ResponseWriter, r *http.Request) {
+	s := resolveOwned(d, w, r)
+	if s == nil {
+		return
+	}
+	p, info, ok := mediaViewResolve(w, s, auth.FromContext(r.Context()), r.URL.Query().Get("path"))
+	if !ok {
+		return
+	}
+	if info.IsDir() || mediaViewFileKind(p, info) != "text" {
+		writeErr(w, http.StatusUnsupportedMediaType, "not a text file")
+		return
+	}
+	readCap := int64(remoteReadCap)
+	if d.Cfg.FileViewerMode() == fsutil.FileViewerModeBytes {
+		if mb := int64(d.Cfg.FileViewerMaxBytes()); mb > 0 && mb < readCap {
+			readCap = mb
+		}
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "file not found")
+		return
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, readCap))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, fileViewResponse(d, p, raw, info.Size(), info.ModTime().Unix(), info.Size() > int64(len(raw))))
 }

@@ -2878,6 +2878,11 @@ export async function getMediaViewText(sessionId: string, path: string, limit = 
   return { text: new TextDecoder("utf-8").decode(buf), truncated: res.status === 206 && total > buf.byteLength };
 }
 
+/** A text file as FileData (language, truncation…) for the FILES-style viewers. */
+export function getMediaViewFile(sessionId: string, path: string): Promise<FileData> {
+  return request(`/api/sessions/${sessionId}/media-view/file?path=${encodeURIComponent(path)}`);
+}
+
 /** Direct URL for <img>/<video> (token in the query: those tags can't send headers). */
 export function mediaViewUrl(sessionId: string, path: string, download = false): string {
   const token = localStorage.getItem("token") || "";

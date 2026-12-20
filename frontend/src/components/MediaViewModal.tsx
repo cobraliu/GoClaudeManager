@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getMediaViewInfo, getMediaViewText, mediaViewUrl, type MediaViewEntry, type MediaViewInfo } from "../api/sessionApi";
+import { ExternalTextView } from "./CodePane";
+import { getMediaViewFile, getMediaViewInfo, getMediaViewText, mediaViewUrl, type FileData, type MediaViewEntry, type MediaViewInfo } from "../api/sessionApi";
 import { ago, fmtTime, humanSize } from "./FileInfoButton";
+import { copyText } from "./FileEditorModal";
 
 // Media viewer: open an image/video/text file by path — mainly files a session wrote to
 // /tmp, which the FILES tree (cwd only) can't reach. A directory path lists
@@ -92,6 +94,25 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, step]);
 
+  // Copy feedback: which button just copied ("path" | "content" | "error").
+  const [copied, setCopied] = useState<string | null>(null);
+  const copiedTimer = useRef<number | undefined>(undefined);
+  const flash = (what: string) => {
+    setCopied(what);
+    window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopied(null), 1500);
+  };
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const copyPath = () => { if (file) { copyText(file.path); flash("path"); } };
+  const copyContent = async () => {
+    if (!file) return;
+    try {
+      const r = await getMediaViewText(sessionId, file.path, 16 << 20);
+      copyText(r.text);
+      flash(r.truncated ? "content-trunc" : "content");
+    } catch { flash("error"); }
+  };
+
   const btn: React.CSSProperties = {
     background: "var(--border)", color: "var(--text-secondary)", fontSize: 11, padding: "3px 9px",
     border: "1px solid var(--text-faintest)", borderRadius: 4, cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap",
@@ -135,14 +156,20 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
             <div style={{ flex: 1 }} />
             {media.length > 1 && <><button style={btn} onClick={() => step(-1)} title="Previous (←)">‹</button><button style={btn} onClick={() => step(1)} title="Next (→)">›</button></>}
             {file.kind === "image" && <button style={btn} onClick={() => setActualSize((v) => !v)}>{actualSize ? "Fit" : "1:1"}</button>}
-            {file.kind === "text" && <button style={btn} onClick={() => setActualSize((v) => !v)}>{actualSize ? "No wrap" : "Wrap"}</button>}
+            <button style={btn} onClick={copyPath} title={`Copy absolute path\n${file.path}`}>{copied === "path" ? "✓ Copied" : "Copy path"}</button>
+            {file.kind === "text" && (
+              <button style={btn} onClick={() => void copyContent()} title="Copy the whole file's text (up to 16 MB)">
+                {copied === "content" ? "✓ Copied" : copied === "content-trunc" ? "✓ Copied first 16 MB" : copied === "error" ? "Copy failed" : "Copy content"}
+              </button>
+            )}
             <a style={{ ...btn, textDecoration: "none" }} href={mediaViewUrl(sessionId, file.path)} target="_blank" rel="noreferrer">Open in tab</a>
             <a style={{ ...btn, textDecoration: "none" }} href={mediaViewUrl(sessionId, file.path, true)}>Download</a>
           </div>
-          <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", alignItems: actualSize || file.kind === "text" ? "flex-start" : "center", justifyContent: actualSize || file.kind === "text" ? "flex-start" : "center", background: "var(--bg-deep)", padding: 8 }}>
-            {file.kind === "text" ? (
-              <TextView key={file.path + file.mtime} sessionId={sessionId} path={file.path} wrap={actualSize} />
-            ) : file.kind === "image" ? (
+          {file.kind === "text" ? (
+            <TextView key={file.path + file.mtime} sessionId={sessionId} path={file.path} />
+          ) : (
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", alignItems: actualSize ? "flex-start" : "center", justifyContent: actualSize ? "flex-start" : "center", background: "var(--bg-deep)", padding: 8 }}>
+            {file.kind === "image" ? (
               <img
                 key={file.path + file.mtime}
                 src={mediaViewUrl(sessionId, file.path)}
@@ -154,6 +181,7 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
               <video key={file.path + file.mtime} src={mediaViewUrl(sessionId, file.path)} controls preload="metadata" style={{ maxWidth: "100%", maxHeight: "100%" }} />
             )}
           </div>
+          )}
         </>
       ) : (
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-faint)", fontSize: 12, padding: 16, textAlign: "center" }}>
@@ -212,20 +240,18 @@ function Row({ icon, name, sub, title, active, onClick }: { icon: string; name: 
   );
 }
 
-function TextView({ sessionId, path, wrap }: { sessionId: string; path: string; wrap: boolean }) {
-  const [data, setData] = useState<{ text: string; truncated: boolean } | null>(null);
+// Same rendering as a file opened in the FILES pane (highlighted code,
+// markdown / HTML / JSONL / CSV previews), via the FileData endpoint.
+function TextView({ sessionId, path }: { sessionId: string; path: string }) {
+  const [data, setData] = useState<FileData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    getMediaViewText(sessionId, path).then((d) => live && setData(d), (e) => live && setErr(e instanceof Error ? e.message : String(e)));
+    getMediaViewFile(sessionId, path).then((d) => live && setData(d), (e) => live && setErr(e instanceof Error ? e.message : String(e)));
     return () => { live = false; };
   }, [sessionId, path]);
-  if (err) return <div style={{ color: "var(--accent-red)", fontSize: 12 }}>{err}</div>;
-  if (!data) return <div style={{ color: "var(--text-faint)", fontSize: 12 }}>Loading…</div>;
-  return (
-    <div style={{ width: "100%" }}>
-      {data.truncated && <div style={{ fontSize: 11, color: "var(--accent-yellow, #c9a227)", marginBottom: 6 }}>Showing the first 1 MB — download for the full file.</div>}
-      <pre style={{ margin: 0, fontSize: 12, lineHeight: 1.45, fontFamily: "monospace", color: "var(--text-primary)", whiteSpace: wrap ? "pre-wrap" : "pre", wordBreak: wrap ? "break-all" : undefined, tabSize: 4 }}>{data.text || "(empty file)"}</pre>
-    </div>
-  );
+  const load = useCallback((p: string) => getMediaViewText(sessionId, p).then((r) => r.text), [sessionId]);
+  if (err) return <div style={{ padding: 12, color: "var(--accent-red)", fontSize: 12 }}>{err}</div>;
+  if (!data) return <div style={{ padding: 12, color: "var(--text-faint)", fontSize: 12 }}>Loading…</div>;
+  return <ExternalTextView data={data} path={path} load={load} />;
 }

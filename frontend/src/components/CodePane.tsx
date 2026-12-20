@@ -8,7 +8,7 @@ import { marked } from "../lib/markdown";
 import {
   getCodeChangedFiles, getCodeFile,
   listFiles, dirStat, fetchRawFileBlob, isPresentationFile,
-  getGitInfo,
+  getGitInfo, getSession,
   searchFiles, createDir, uploadFiles, renameEntry, moveEntry, deleteEntry, writeFile, FileWriteConflictError,
   downloadFile, downloadDirZip, getDirInfo, readFile, mediaFileUrl,
   getFileGitLog, getFileGitShow, getFileGitDiff,
@@ -1839,37 +1839,56 @@ function ViewerContent({
   return null;
 }
 
-// ── RemoteTextView — text file read over SSH (Remote files modal) ─────────
-// Markdown and HTML open rendered, with a SOURCE / PREVIEW toggle like local
-// files. Remote HTML runs in an opaque-origin sandbox: it comes from another
-// machine, so it must not reach this app's storage or API.
+// ── ExternalTextView — a text file from outside the session tree ──────────
+// Remote files (over SSH) and the File viewer (/tmp etc.): same rendering as
+// the FILES pane — highlighted code; markdown / HTML / JSONL open rendered and
+// CSV/TSV as a table, each with a SOURCE / PREVIEW toggle. HTML runs in an
+// opaque-origin sandbox (strict): it isn't the user's own session file, so it
+// must not reach this app's storage or API. `load` reads linked pages.
 
-function RemoteTextView({ data, path, host }: { data: FileData; path: string; host: string }) {
-  const md = isMdFile(path);
-  const html = isHtmlFile(path);
-  const [preview, setPreview] = useState(md || html);
-  const loadRemote = useCallback((p: string) => getRemoteFile(host, p).then(r => r.content), [host]);
+export function ExternalTextView({ data, path, load }: { data: FileData; path: string; load: (p: string) => Promise<string> }) {
+  const name = path.split("/").pop() ?? path;
+  const md = isMdFile(name), html = isHtmlFile(name), jsonl = isJsonlFile(name), csv = isCsvFile(name);
+  const kind = md ? "markdown" : html ? "html" : jsonl ? "jsonl" : csv ? (csvDelimiter(name) === "\t" ? "tsv" : "csv") : "";
+  const [preview, setPreview] = useState(!!kind);
+  if (data.is_binary) {
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-faint)", fontSize: 13 }}>Binary file</div>;
+  }
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      {(md || html) && (
+      {(kind || data.truncated) && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 10px", borderBottom: "1px solid var(--bg-hover)", flexShrink: 0, fontSize: 11, color: "var(--text-faint)" }}>
-          <span>{md ? "markdown" : "html"}</span>
-          <button
-            onClick={() => setPreview(v => !v)}
-            style={{
-              fontSize: 10, padding: "1px 7px", borderRadius: 3, cursor: "pointer",
-              background: preview ? "var(--bg-modal)" : "var(--bg-hover)",
-              color: preview ? "#60a5fa" : "var(--text-muted)",
-              border: `1px solid ${preview ? "#2563eb" : "var(--text-faintest)"}`,
-            }}
-          >{preview ? "PREVIEW" : "SOURCE"}</button>
+          {kind && <>
+            <span>{kind}</span>
+            <button
+              onClick={() => setPreview(v => !v)}
+              style={{
+                fontSize: 10, padding: "1px 7px", borderRadius: 3, cursor: "pointer",
+                background: preview ? "var(--bg-modal)" : "var(--bg-hover)",
+                color: preview ? "#60a5fa" : "var(--text-muted)",
+                border: `1px solid ${preview ? "#2563eb" : "var(--text-faintest)"}`,
+              }}
+            >{preview ? "PREVIEW" : "SOURCE"}</button>
+          </>}
+          {data.truncated && (
+            <span style={{ marginLeft: "auto", color: "var(--accent-amber)" }}>
+              truncated — showing {data.displayed_lines ?? "?"}{data.total_lines ? ` of ${data.total_lines}` : ""} lines
+            </span>
+          )}
         </div>
       )}
       {preview && md ? <MarkdownViewer content={data.content} />
-        : preview && html ? <HtmlViewer path={path} initialContent={data.content} load={loadRemote} strict />
+        : preview && html ? <HtmlViewer path={path} initialContent={data.content} load={load} strict />
+        : preview && jsonl ? <JsonlViewer content={data.content} />
+        : preview && csv ? <CsvViewer content={data.content} delimiter={csvDelimiter(name)} />
         : <CodeViewer data={data} scrollToFirst={false} noDiff />}
     </div>
   );
+}
+
+function RemoteTextView({ data, path, host }: { data: FileData; path: string; host: string }) {
+  const loadRemote = useCallback((p: string) => getRemoteFile(host, p).then(r => r.content), [host]);
+  return <ExternalTextView data={data} path={path} load={loadRemote} />;
 }
 
 // ── FileViewerPane — standalone file viewer (used in main layout) ─────────
@@ -2673,6 +2692,24 @@ export function CodePane({
   const handleDownloadCwd = useCallback(() => downloadAsZip("", true, false), [downloadAsZip]);
   // Context menu (on tree entries)
   const [ctxMenu, setCtxMenu] = useState<{ entry: FileEntry; x: number; y: number } | null>(null);
+  // Session cwd (absolute) for "Copy absolute path"; fetched up front so the
+  // copy runs synchronously inside the click (clipboard needs the user gesture).
+  const [sessionCwd, setSessionCwd] = useState("");
+  useEffect(() => {
+    let live = true;
+    setSessionCwd("");
+    getSession(sessionId).then(m => { if (live) setSessionCwd(m.cwd || ""); }).catch(() => {});
+    return () => { live = false; };
+  }, [sessionId]);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+  const copiedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const copyPath = useCallback((text: string) => {
+    copyText(text);
+    setCopiedMsg(text);
+    window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopiedMsg(null), 1800);
+  }, []);
   // Rename / move / delete / git-history modals
   const [renameTarget, setRenameTarget] = useState<{ entry: FileEntry; value: string } | null>(null);
   const [moveTarget, setMoveTarget] = useState<{ entry: FileEntry; dest: string } | null>(null);
@@ -3316,7 +3353,15 @@ export function CodePane({
           <div style={{ height: 1, background: "var(--bg-hover)", margin: "3px 0" }} />
           <CtxItem label="Rename…" onClick={() => { setRenameTarget({ entry: ctxMenu.entry, value: ctxMenu.entry.name }); setCtxMenu(null); }} />
           <CtxItem label="Move to…" onClick={() => { setMoveTarget({ entry: ctxMenu.entry, dest: "" }); setCtxMenu(null); }} />
+          <div style={{ height: 1, background: "var(--bg-hover)", margin: "3px 0" }} />
           </>)}
+          {sessionCwd && (
+            <CtxItem label="Copy absolute path" onClick={() => {
+              copyPath(`${sessionCwd.replace(/\/+$/, "")}/${ctxMenu.entry.path}`); setCtxMenu(null);
+            }} />
+          )}
+          <CtxItem label="Copy relative path" onClick={() => { copyPath(ctxMenu.entry.path); setCtxMenu(null); }} />
+          <div style={{ height: 1, background: "var(--bg-hover)", margin: "3px 0" }} />
           {ctxMenu.entry.type === "file" && (
             <CtxItem label="Git history" onClick={() => { openGitHistory(ctxMenu.entry.path); setCtxMenu(null); }} />
           )}
@@ -3337,6 +3382,15 @@ export function CodePane({
           />
           </>)}
         </div>
+      )}
+
+      {copiedMsg && (
+        <div style={{
+          position: "fixed", bottom: 18, left: "50%", transform: "translateX(-50%)", zIndex: 9500,
+          background: "rgba(46,160,67,0.95)", color: "#fff", fontSize: 11, padding: "5px 10px", borderRadius: 4,
+          boxShadow: "0 2px 8px rgba(0,0,0,0.4)", maxWidth: "80vw", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          pointerEvents: "none",
+        }}>Copied: <span style={{ fontFamily: "monospace" }}>{copiedMsg}</span></div>
       )}
 
       {/* ── Rename modal ── */}

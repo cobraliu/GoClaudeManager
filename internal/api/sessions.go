@@ -52,6 +52,7 @@ func sessionsRouter(d Deps) http.Handler {
 		r.Get("/{id}/conversation", func(w http.ResponseWriter, r *http.Request) { getConversation(d, w, r) })
 		r.Get("/{id}/token-usage", func(w http.ResponseWriter, r *http.Request) { sessionTokenUsage(d, w, r) })
 		r.Get("/{id}/media-view/info", func(w http.ResponseWriter, r *http.Request) { mediaViewInfoHandler(d, w, r) })
+		r.Get("/{id}/media-view/file", func(w http.ResponseWriter, r *http.Request) { mediaViewFileHandler(d, w, r) })
 
 		// Session-scoped code, git, and filesystem routes (ported in parallel).
 		registerCodeRoutes(r, d)
