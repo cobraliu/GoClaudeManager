@@ -13,6 +13,15 @@ import {
   type ActiveCwdSession,
   type GitBranchInfo,
 } from "../api/sessionApi";
+import { IconGitBranch } from "./icons";
+
+export interface GitMenuItem {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  active?: boolean;
+  onClick: () => void;
+}
 
 interface Props {
   sessionId: string;
@@ -539,8 +548,12 @@ export function GitPullButton({
 
 /* ─── Git menu — one dropdown for the FILES header: checkout branch, pull, full panel ─── */
 export function GitMenu({
-  sessionId, refreshKey, onChanged, onOpenPanel,
+  sessionId, refreshKey, onChanged, onOpenPanel, extraItems = [], readOnly = false,
 }: {
+  /** Extra tools (file history, worktrees…) listed between Pull and Git Panel. */
+  extraItems?: GitMenuItem[];
+  /** Hide the mutating items (checkout, pull) for read-only viewers. */
+  readOnly?: boolean;
   sessionId: string;
   refreshKey?: number;
   /** After a checkout or pull, so the file tree can refresh. */
@@ -603,6 +616,7 @@ export function GitMenu({
   };
 
   const open = view !== "closed";
+  const anyActive = extraItems.some(x => x.active);
   // Anchored to the button's right edge (the menu sits at the row's end), fixed so
   // the narrow FILES column's overflow:hidden can't clip it.
   useEffect(() => {
@@ -715,15 +729,13 @@ export function GitMenu({
         ].filter(Boolean).join("\n")}
         style={{
           width: 24, height: 22, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
-          background: open ? "color-mix(in srgb, var(--accent-blue) 18%, transparent)" : "transparent",
-          border: `1px solid ${open ? "var(--accent-blue)" : "transparent"}`, borderRadius: 4,
-          color: open ? "var(--accent-blue)" : "var(--text-secondary)",
+          background: open || anyActive ? "color-mix(in srgb, var(--accent-blue) 18%, transparent)" : "transparent",
+          border: `1px solid ${open || anyActive ? "var(--accent-blue)" : "transparent"}`, borderRadius: 4,
+          color: open || anyActive ? "var(--accent-blue)" : "var(--text-secondary)",
           cursor: pulling ? "wait" : "pointer", opacity: pulling ? 0.55 : 1,
         }}
       >
-        <svg width={13} height={13} viewBox="0 0 16 16" fill="currentColor">
-          <path d="M11.75 2.5a.75.75 0 100 1.5.75.75 0 000-1.5zm-2.25.75a2.25 2.25 0 113 2.122V6A2.5 2.5 0 0110 8.5H6a1 1 0 00-1 1v1.128a2.251 2.251 0 11-1.5 0V5.372a2.25 2.25 0 111.5 0v1.836A2.492 2.492 0 016 7h4a1 1 0 001-1v-.628A2.25 2.25 0 019.5 3.25zM4.25 12a.75.75 0 100 1.5.75.75 0 000-1.5zM3.5 3.25a.75.75 0 111.5 0 .75.75 0 01-1.5 0z" />
-        </svg>
+        <IconGitBranch size={15} />
       </button>
 
       {open && pos && (
@@ -735,11 +747,14 @@ export function GitMenu({
                 openBasePicker,
                 { trail: "›", title: "The repository the Git menu, Git panel and commit list work on (default: the session directory)" })}
               <div style={{ borderTop: "1px solid var(--bg-hover)", margin: "3px 0" }} />
-              {item("branch", branchIcon,
+              {!readOnly && item("branch", branchIcon,
                 <>Checkout branch: <bdi style={{ fontFamily: "monospace", color: "var(--accent-blue)" }}>{current || (isRepo ? "(detached)" : "—")}</bdi></>,
                 () => { setFilter(""); setView("branches"); },
                 { disabled: !isRepo, trail: "›", title: isRepo ? "Switch to another branch" : "Not a git repository" })}
-              {item("pull", "↓", pulling ? "Pulling…" : "Pull", doPull, { disabled: !isRepo || pulling, title: "git pull --ff-only" })}
+              {!readOnly && item("pull", "↓", pulling ? "Pulling…" : "Pull", doPull, { disabled: !isRepo || pulling, title: "git pull --ff-only" })}
+              {extraItems.length > 0 && !readOnly && <div style={{ borderTop: "1px solid var(--bg-hover)", margin: "3px 0" }} />}
+              {extraItems.map(x => item(x.key, x.icon, x.label, () => { setView("closed"); x.onClick(); }, { trail: x.active ? "●" : undefined }))}
+              {onOpenPanel && <div style={{ borderTop: "1px solid var(--bg-hover)", margin: "3px 0" }} />}
               {onOpenPanel && item("panel", "⎇", "Git Panel", () => { setView("closed"); onOpenPanel(); }, { title: "Status, commits, diff, push…" })}
             </>
           ) : view === "base" ? (

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext, Fragment } from "react";
 import { SessionPdfViewer } from "./PdfPages";
 import { FileInfoButton } from "./FileInfoButton";
 import { FileHoverZone } from "./FileHoverCard";
@@ -30,7 +30,7 @@ import { detectFormat, convert, languageFor, type ConfigFormat } from "../lib/co
 import { useFsWatch } from "../lib/useFsWatch";
 import { usePageVisible } from "../hooks/usePageVisible";
 import downloadIcon from "../assets/download.svg";
-import { IconWarning, IconArchive } from "./icons";
+import { IconWarning, IconArchive, IconSearch, IconFilePlus, IconFolderPlus, IconUpload, IconDownload, IconRefresh, IconFolderOpen, IconGlobe, IconEye, IconHistory, IconGitFork } from "./icons";
 import { MediaViewModal } from "./MediaViewModal";
 import { loadTransferLimits, useTransferLimits, toMB } from "../lib/transferLimits";
 
@@ -2992,10 +2992,9 @@ export function CodePane({
     setCtxMenu({ entry, x: e.clientX, y: e.clientY });
   }, [readOnly]);
 
-  // Two-row toolbar — Row 1: branch picker + Pull + Git panel (Pull and Git
-  // adjacent, no gap). Row 2: history search + file-management actions.
-  // Branch picker is granted `maxWidth = spare`, so it expands gradually as the
-  // column widens (RTL ellipsis shows more of the name as the picker grows).
+  // Two-row toolbar — Row 1: views (Files / Remote / File viewer) + the Git
+  // menu (base path, checkout, pull, history, worktrees, panel). Row 2:
+  // file-tree actions. Both fit the 220px column as icon-only buttons.
 
   const isAdminUser = localStorage.getItem("is_admin") === "true";
   // Left panel: this session's files, or (admin) a remote host over SSH.
@@ -3010,21 +3009,24 @@ export function CodePane({
   const renderRemoteFile = useCallback((data: FileData, path: string, host: string) =>
     <RemoteTextView key={host + ":" + path} data={data} path={path} host={host} />, []);
 
+  // Row 2 = file-tree actions, grouped: find | create / transfer | view.
+  // Git tools (history by path, worktrees) live in the Git menu on row 1.
+  const I = 14;
   const secondRowItems = useMemo(() => [
-    { key: "historySearch", label: "Git history by path", icon: "⏱", active: toolForm === "historySearch", onClick: () => setToolForm(toolForm === "historySearch" ? null : "historySearch") },
-    { key: "search",    label: "Search files", icon: "🔍", active: toolForm === "search",    onClick: () => setToolForm(toolForm === "search" ? null : "search") },
-    { key: "newFile",   label: "New file",     icon: "+",  active: pendingCreate?.kind === "file", onClick: () => startCreateFromSelection("file") },
-    { key: "newFolder", label: "New folder",   icon: "📁", active: pendingCreate?.kind === "dir",  onClick: () => startCreateFromSelection("dir") },
-    { key: "upload",    label: "Upload files/folder",  icon: "⬆", active: toolForm === "upload", onClick: () => {
-      // The target dir tracks the tree selection live (see effect above), so
-      // just toggle the form open/closed here.
-      setToolForm(toolForm === "upload" ? null : "upload");
-    } },
-    { key: "downloadCwd", label: dlLoading ? "Preparing zip…" : "Download cwd as zip", icon: "⤓", active: false, onClick: dlLoading ? () => {} : handleDownloadCwd },
-    { key: "worktrees", label: "Git worktrees (parallel branches)", icon: "⑂", active: toolForm === "worktrees", onClick: () => setToolForm(toolForm === "worktrees" ? null : "worktrees") },
-    { key: "showHidden",  label: showHidden ? "Hide dot-prefixed files" : "Show dot-prefixed files", icon: ".*", active: showHidden, onClick: () => setShowHidden(!showHidden) },
+    { key: "search",    group: 0, label: "Search files", icon: <IconSearch size={I} />, active: toolForm === "search", onClick: () => setToolForm(toolForm === "search" ? null : "search") },
+    { key: "newFile",   group: 1, label: "New file (in the selected folder)", icon: <IconFilePlus size={I} />, active: pendingCreate?.kind === "file", onClick: () => startCreateFromSelection("file") },
+    { key: "newFolder", group: 1, label: "New folder (in the selected folder)", icon: <IconFolderPlus size={I} />, active: pendingCreate?.kind === "dir", onClick: () => startCreateFromSelection("dir") },
+    // The upload target tracks the tree selection live (effect above): just toggle the form.
+    { key: "upload",    group: 1, label: "Upload files/folder", icon: <IconUpload size={I} />, active: toolForm === "upload", onClick: () => setToolForm(toolForm === "upload" ? null : "upload") },
+    { key: "downloadCwd", group: 1, label: dlLoading ? "Preparing zip…" : "Download the session directory as zip", icon: <IconDownload size={I} style={{ opacity: dlLoading ? 0.5 : 1 }} />, active: false, onClick: dlLoading ? () => {} : handleDownloadCwd },
+    { key: "showHidden", group: 2, label: showHidden ? "Hide dot-files" : "Show dot-files", icon: <span style={{ fontFamily: "monospace", fontSize: 11, fontWeight: 600 }}>.*</span>, active: showHidden, onClick: () => setShowHidden(!showHidden) },
   ].filter(it => !readOnly || !["newFile", "newFolder", "upload"].includes(it.key)),
-  [toolForm, dlLoading, handleDownloadCwd, showMediaView, showHidden, setShowHidden, pendingCreate, startCreateFromSelection, isAdminUser, readOnly]);
+  [toolForm, dlLoading, handleDownloadCwd, showHidden, setShowHidden, pendingCreate, startCreateFromSelection, readOnly]);
+
+  const gitExtraItems = useMemo(() => [
+    { key: "historySearch", label: "File history by path…", icon: <IconHistory size={13} />, active: toolForm === "historySearch", onClick: () => setToolForm(toolForm === "historySearch" ? null : "historySearch") },
+    { key: "worktrees", label: "Worktrees (parallel branches)", icon: <IconGitFork size={13} />, active: toolForm === "worktrees", onClick: () => setToolForm(toolForm === "worktrees" ? null : "worktrees") },
+  ], [toolForm]);
 
 
   return (
@@ -3034,7 +3036,7 @@ export function CodePane({
       {!hideLeftPanel && (
         <div style={{ flex: treeOnly ? 1 : undefined, width: treeOnly ? undefined : 220, flexShrink: 0, borderRight: treeOnly ? "none" : "1px solid var(--bg-hover)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
 
-          {/* Row 1: view icons (Files / Remote / viewer) + refresh … Git menu */}
+          {/* Row 1: views — Files / Remote (admin) / File viewer … Git menu */}
           <div style={{ padding: "4px 6px 2px", display: "flex", alignItems: "center", gap: 2, flexShrink: 0, borderBottom: "1px solid var(--bg-hover)", minWidth: 0 }}>
             {(isAdminUser && !readOnly ? (["files", "remote"] as const) : (["files"] as const)).map(v => (
               <button
@@ -3042,28 +3044,40 @@ export function CodePane({
                 onClick={() => setLeftView(v)}
                 title={v === "files" ? "Files — this session's files" : "Remote — files over SSH (read-only)"}
                 style={toolbarIconBtn((v === "remote") === remoteView)}
-              >{v === "files" ? "🗂" : "🌐"}</button>
+              >{v === "files" ? <IconFolderOpen size={15} /> : <IconGlobe size={15} />}</button>
             ))}
             <button
               title="File viewer — open an image, video or text file by path (e.g. files in /tmp)"
               onClick={() => setShowMediaView(true)}
               style={toolbarIconBtn(showMediaView)}
-            >👁</button>
+            ><IconEye size={15} /></button>
             {!remoteView && (
-              <button onClick={bumpFilesRefresh} title="Refresh file list" style={toolbarIconBtn(false)}>⟳</button>
-            )}
-            {!remoteView && !readOnly && (
               <div style={{ marginLeft: "auto", flexShrink: 0 }}>
-                <GitMenu sessionId={sessionId} refreshKey={filesRefreshKey} onChanged={bumpFilesRefresh} onOpenPanel={onGitClick} />
+                <GitMenu
+                  sessionId={sessionId}
+                  refreshKey={filesRefreshKey}
+                  onChanged={bumpFilesRefresh}
+                  onOpenPanel={readOnly ? undefined : onGitClick}
+                  extraItems={gitExtraItems}
+                  readOnly={readOnly}
+                />
               </div>
             )}
           </div>
 
-          {/* Row 2: history search + file management actions */}
-          <div style={{ padding: "2px 6px 4px", display: "flex", alignItems: "center", gap: 2, flexShrink: 0, borderBottom: "1px solid var(--bg-hover)", minWidth: 0 }}>
-            {secondRowItems.filter(it => !remoteView || it.key === "showHidden").map(it => (
-              <button key={it.key} title={it.label} onClick={it.onClick} style={toolbarIconBtn(it.active)}>{it.icon}</button>
+          {/* Row 2: file-tree actions — search | new / upload / download | dot-files … refresh */}
+          <div style={{ padding: "2px 6px 4px", display: "flex", alignItems: "center", gap: 2, flexShrink: 0, borderBottom: "1px solid var(--bg-hover)", minWidth: 0, overflow: "hidden" }}>
+            {secondRowItems.filter(it => !remoteView || it.key === "showHidden").map((it, i, arr) => (
+              <Fragment key={it.key}>
+                {i > 0 && arr[i - 1].group !== it.group && (
+                  <span style={{ width: 1, height: 14, background: "var(--bg-hover)", margin: "0 3px", flexShrink: 0 }} />
+                )}
+                <button title={it.label} onClick={it.onClick} style={toolbarIconBtn(it.active)}>{it.icon}</button>
+              </Fragment>
             ))}
+            {!remoteView && (
+              <button onClick={bumpFilesRefresh} title="Refresh file list" style={{ ...toolbarIconBtn(false), marginLeft: "auto" }}><IconRefresh size={14} /></button>
+            )}
           </div>
 
           {/* Mounted only while shown: leaving the tab unmounts it, which closes

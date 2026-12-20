@@ -38,4 +38,11 @@ export {
   PiList as IconMenu,
   PiDownloadSimple as IconDownload,
   PiArchive as IconArchive,
+  PiFilePlus as IconFilePlus,
+  PiFolderPlus as IconFolderPlus,
+  PiFolderOpen as IconFolderOpen,
+  PiUploadSimple as IconUpload,
+  PiClockCounterClockwise as IconHistory,
+  PiGitBranch as IconGitBranch,
+  PiGitFork as IconGitFork,
 } from "react-icons/pi";
