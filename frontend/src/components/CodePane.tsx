@@ -20,7 +20,7 @@ import { SqliteViewer, ColumnarViewer, CsvViewer, ArchiveViewer, JsonlViewer, Do
 import { DownloadExclusionModal } from "./DownloadExclusionModal";
 import { CodeMirrorEditor, type CodeMirrorEditorHandle } from "./CodeMirrorEditor";
 import { GitPanel, CommitDetailModal } from "./GitPanel";
-import { GitBranchPicker, GitPullButton } from "./GitBranchPicker";
+import { GitBranchPicker, GitPullButton, GitMenu, useGitBase } from "./GitBranchPicker";
 import { WorktreePanel } from "./WorktreePanel";
 import { RemoteFilesPanel } from "./RemoteFilesPanel";
 import { ConfigFormatToggle } from "./ConfigFormatToggle";
@@ -31,6 +31,7 @@ import { useFsWatch } from "../lib/useFsWatch";
 import { usePageVisible } from "../hooks/usePageVisible";
 import downloadIcon from "../assets/download.svg";
 import { IconWarning, IconArchive } from "./icons";
+import { MediaViewModal } from "./MediaViewModal";
 import { loadTransferLimits, useTransferLimits, toMB } from "../lib/transferLimits";
 
 const POLL_MS = 8000;
@@ -1155,6 +1156,7 @@ function RecentCommitsPanel({ sessionId, wt }: { sessionId: string; wt?: string 
   const [detailEntry, setDetailEntry] = useState<GitLogEntry | null>(null);
   const [showFullPanel, setShowFullPanel] = useState(false);
   const pageVisible = usePageVisible();
+  const gitBase = useGitBase(sessionId); // getGitInfo follows it; refetch on change
 
   useEffect(() => {
     if (!pageVisible) return; // commits rarely change; don't poll a hidden tab
@@ -1172,7 +1174,7 @@ function RecentCommitsPanel({ sessionId, wt }: { sessionId: string; wt?: string 
     poll();
     const id = setInterval(poll, 15000);
     return () => { mounted = false; clearInterval(id); };
-  }, [sessionId, wt, pageVisible]);
+  }, [sessionId, wt, pageVisible, gitBase]);
 
   // Hide entirely until first fetch settles; avoids flashing "No commits" in non-repo cwd.
   if (!loaded) return null;
@@ -2645,6 +2647,7 @@ export function CodePane({
     try { localStorage.setItem(SHOW_HIDDEN_KEY(sessionId), v ? "true" : "false"); } catch {}
   }, [sessionId]);
   // Download exclusion modal state
+  const [showMediaView, setShowMediaView] = useState(false);
   const [dlModal, setDlModal] = useState<{ path: string; info: DirInfoResponse } | null>(null);
   const [dlLoading, setDlLoading] = useState(false);
   // Zip-download a directory ("" = cwd) or a single file. Directories over the
@@ -2993,7 +2996,6 @@ export function CodePane({
   // adjacent, no gap). Row 2: history search + file-management actions.
   // Branch picker is granted `maxWidth = spare`, so it expands gradually as the
   // column widens (RTL ellipsis shows more of the name as the picker grows).
-  const [toolbarRef, toolbarWidth] = useResizeWidth<HTMLDivElement>();
 
   const isAdminUser = localStorage.getItem("is_admin") === "true";
   // Left panel: this session's files, or (admin) a remote host over SSH.
@@ -3022,17 +3024,8 @@ export function CodePane({
     { key: "worktrees", label: "Git worktrees (parallel branches)", icon: "⑂", active: toolForm === "worktrees", onClick: () => setToolForm(toolForm === "worktrees" ? null : "worktrees") },
     { key: "showHidden",  label: showHidden ? "Hide dot-prefixed files" : "Show dot-prefixed files", icon: ".*", active: showHidden, onClick: () => setShowHidden(!showHidden) },
   ].filter(it => !readOnly || !["newFile", "newFolder", "upload"].includes(it.key)),
-  [toolForm, dlLoading, handleDownloadCwd, showHidden, setShowHidden, pendingCreate, startCreateFromSelection, isAdminUser, readOnly]);
+  [toolForm, dlLoading, handleDownloadCwd, showMediaView, showHidden, setShowHidden, pendingCreate, startCreateFromSelection, isAdminUser, readOnly]);
 
-  const branchMaxWidth = useMemo(() => {
-    if (toolbarWidth <= 0) return undefined;
-    const FILES_W = 32, PAD_W = 14, GAP_W = 3;
-    const PULL_FULL = 60;
-    const GIT_ICON_W = 24;
-    // Layout: Files [gap] Picker [gap] [Pull][Git] (Pull/Git adjacent, no gap).
-    const fixed = FILES_W + PAD_W + GAP_W * 2 + PULL_FULL + (onGitClick ? GIT_ICON_W : 0);
-    return Math.max(40, toolbarWidth - fixed);
-  }, [toolbarWidth, onGitClick]);
 
   return (
     <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", background: "var(--bg-base)" }}>
@@ -3041,49 +3034,29 @@ export function CodePane({
       {!hideLeftPanel && (
         <div style={{ flex: treeOnly ? 1 : undefined, width: treeOnly ? undefined : 220, flexShrink: 0, borderRight: treeOnly ? "none" : "1px solid var(--bg-hover)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
 
-          {/* Row 1: Files label + branch picker + Pull + Git panel (Pull/Git adjacent, no gap) */}
-          <div ref={toolbarRef} style={{ padding: "4px 6px 2px", display: "flex", alignItems: "center", gap: 3, flexShrink: 0, borderBottom: "1px solid var(--bg-hover)", minWidth: 0 }}>
-            {(isAdminUser && !readOnly ? (["files", "remote"] as const) : (["files"] as const)).map(v => {
-              const on = (v === "remote") === remoteView;
-              return (
-                <button
-                  key={v}
-                  onClick={() => setLeftView(v)}
-                  title={v === "files" ? "This session's files" : "Remote files over SSH (read-only)"}
-                  style={{
-                    fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em", flexShrink: 0,
-                    padding: "1px 5px", borderRadius: 3, cursor: isAdminUser ? "pointer" : "default",
-                    background: on && isAdminUser ? "var(--bg-hover)" : "transparent", border: "none",
-                    color: on ? "var(--text-bright)" : "var(--text-faint)",
-                  }}
-                >{v === "files" ? "Files" : "Remote"}</button>
-              );
-            })}
-            {!remoteView && readOnly && (
-              <button onClick={bumpFilesRefresh} title="Refresh file list"
-                style={{ background: "transparent", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 12, padding: "0 2px", lineHeight: 1, flexShrink: 0 }}>⟳</button>
-            )}
-            {!remoteView && !readOnly && (<>
+          {/* Row 1: view icons (Files / Remote / viewer) + refresh … Git menu */}
+          <div style={{ padding: "4px 6px 2px", display: "flex", alignItems: "center", gap: 2, flexShrink: 0, borderBottom: "1px solid var(--bg-hover)", minWidth: 0 }}>
+            {(isAdminUser && !readOnly ? (["files", "remote"] as const) : (["files"] as const)).map(v => (
+              <button
+                key={v}
+                onClick={() => setLeftView(v)}
+                title={v === "files" ? "Files — this session's files" : "Remote — files over SSH (read-only)"}
+                style={toolbarIconBtn((v === "remote") === remoteView)}
+              >{v === "files" ? "🗂" : "🌐"}</button>
+            ))}
             <button
-              onClick={bumpFilesRefresh}
-              title="Refresh file list"
-              style={{ background: "transparent", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 12, padding: "0 2px", lineHeight: 1, flexShrink: 0 }}
-            >
-              ⟳
-            </button>
-            <GitBranchPicker
-              sessionId={sessionId}
-              refreshKey={filesRefreshKey}
-              onBranchChanged={bumpFilesRefresh}
-              maxWidth={branchMaxWidth}
-            />
-            <div style={{ display: "flex", alignItems: "center", gap: 0, marginLeft: "auto", flexShrink: 0 }}>
-              <GitPullButton sessionId={sessionId} onPulled={bumpFilesRefresh} />
-              {onGitClick && (
-                <button title="Git panel" onClick={onGitClick} style={toolbarIconBtn(false)}>⎇</button>
-              )}
-            </div>
-            </>)}
+              title="File viewer — open an image, video or text file by path (e.g. files in /tmp)"
+              onClick={() => setShowMediaView(true)}
+              style={toolbarIconBtn(showMediaView)}
+            >👁</button>
+            {!remoteView && (
+              <button onClick={bumpFilesRefresh} title="Refresh file list" style={toolbarIconBtn(false)}>⟳</button>
+            )}
+            {!remoteView && !readOnly && (
+              <div style={{ marginLeft: "auto", flexShrink: 0 }}>
+                <GitMenu sessionId={sessionId} refreshKey={filesRefreshKey} onChanged={bumpFilesRefresh} onOpenPanel={onGitClick} />
+              </div>
+            )}
           </div>
 
           {/* Row 2: history search + file management actions */}
@@ -3500,6 +3473,7 @@ export function CodePane({
           </div>
         </div>
       )}
+      {showMediaView && <MediaViewModal sessionId={sessionId} onClose={() => setShowMediaView(false)} />}
       {dlModal && (
         <DownloadExclusionModal
           sessionId={sessionId}

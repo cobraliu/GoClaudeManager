@@ -172,6 +172,33 @@ async function fetchText(url: string, init: RequestInit): Promise<{ status: numb
   }
 }
 
+// ── Git base path ─────────────────────────────────────────────────────────
+// Per-session directory (at/under the session cwd) the git views run in;
+// "" = the cwd itself. Every /git/* request (except worktrees/repos, which
+// carry their own repo) gets ?base= appended, so the Git menu, Git panel and
+// commit list all follow the choice without threading it through props.
+const GIT_BASE_KEY = (sessionId: string) => `gitBase:${sessionId}`;
+export const GIT_BASE_EVENT = "gocm-git-base-change";
+
+export function getGitBase(sessionId: string): string {
+  return localStorage.getItem(GIT_BASE_KEY(sessionId)) || "";
+}
+
+export function setGitBase(sessionId: string, base: string): void {
+  const v = base.trim() === "." ? "" : base.trim();
+  if (v) localStorage.setItem(GIT_BASE_KEY(sessionId), v);
+  else localStorage.removeItem(GIT_BASE_KEY(sessionId));
+  window.dispatchEvent(new CustomEvent(GIT_BASE_EVENT, { detail: { sessionId, base: v } }));
+}
+
+function withGitBase(path: string): string {
+  const m = /^\/api\/sessions\/([^/?]+)\/git(\/[^?]*)?(\?|$)/.exec(path);
+  if (!m || /^\/(worktrees|repos)(\/|$)/.test(m[2] ?? "") || /[?&]base=/.test(path)) return path;
+  const base = getGitBase(decodeURIComponent(m[1]));
+  if (!base) return path;
+  return path + (path.includes("?") ? "&" : "?") + "base=" + encodeURIComponent(base);
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -189,7 +216,7 @@ async function request<T>(
     }
     headers["Authorization"] = `Bearer ${token}`;
   }
-  const url = apiPath(path);
+  const url = apiPath(withGitBase(path));
   const method = (init?.method || "GET").toUpperCase();
   let res: { status: number; text: string };
   if (method === "GET" && !init?.body && !init?.signal) {
@@ -1943,13 +1970,27 @@ export class GitCheckoutConflictError extends Error {
   }
 }
 
+export interface GitReposResponse {
+  cwd: string;
+  /** Relative to cwd; "." = cwd itself. */
+  repos: string[];
+  /** cwd sits below a work-tree root (so "." works even though it's not listed). */
+  cwd_in_repo: boolean;
+  truncated?: boolean;
+}
+
+/** Git repositories at or under the session cwd (up to 4 levels deep). */
+export function getGitRepos(sessionId: string): Promise<GitReposResponse> {
+  return request(`/api/sessions/${sessionId}/git/repos`);
+}
+
 export async function gitCheckoutBranch(
   sessionId: string,
   branch: string,
   opts: { stash?: boolean; remote?: boolean } = {},
 ): Promise<{ ok: boolean; branch: string; output: string; stashed?: boolean }> {
   const token = getToken();
-  const resp = await fetch(apiPath(`/api/sessions/${sessionId}/git/checkout`), {
+  const resp = await fetch(apiPath(withGitBase(`/api/sessions/${sessionId}/git/checkout`)), {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ branch, stash: opts.stash ?? false, remote: opts.remote ?? false }),
@@ -2802,4 +2843,43 @@ export function getSessionTokenUsage(sessionId: string): Promise<SessionTokenUsa
   // Minutes east of UTC, so "today" and day boundaries follow the browser's zone.
   const tz = -new Date().getTimezoneOffset();
   return request<SessionTokenUsage>(`/api/sessions/${sessionId}/token-usage?tz_offset=${tz}`);
+}
+
+// ── Media viewer (image/video by path, e.g. files a session wrote to /tmp) ──
+
+export interface MediaViewEntry {
+  name: string;
+  path: string;
+  kind: "dir" | "image" | "video" | "text";
+  size: number;
+  mtime: number;
+}
+export interface MediaViewInfo {
+  path: string;
+  kind: "dir" | "image" | "video" | "text";
+  size?: number;
+  mtime: number;
+  entries?: MediaViewEntry[];
+  truncated?: boolean;
+  skipped?: number;
+}
+
+/** Absolute path, or relative to the session cwd. Directories list subdirs + media files. */
+export function getMediaViewInfo(sessionId: string, path: string): Promise<MediaViewInfo> {
+  return request<MediaViewInfo>(`/api/sessions/${sessionId}/media-view/info?path=${encodeURIComponent(path)}`);
+}
+
+/** First `limit` bytes of a text file (Range request); truncated when the file is bigger. */
+export async function getMediaViewText(sessionId: string, path: string, limit = 1 << 20): Promise<{ text: string; truncated: boolean }> {
+  const res = await fetch(mediaViewUrl(sessionId, path), { headers: { Range: `bytes=0-${limit - 1}` }, cache: "no-store" });
+  if (!res.ok) throw new Error((await res.text().catch(() => "")) || `HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  const total = Number(res.headers.get("Content-Range")?.split("/")[1] ?? buf.byteLength);
+  return { text: new TextDecoder("utf-8").decode(buf), truncated: res.status === 206 && total > buf.byteLength };
+}
+
+/** Direct URL for <img>/<video> (token in the query: those tags can't send headers). */
+export function mediaViewUrl(sessionId: string, path: string, download = false): string {
+  const token = localStorage.getItem("token") || "";
+  return apiPath(`/api/sessions/${sessionId}/media-view/raw?path=${encodeURIComponent(path)}&token=${encodeURIComponent(token)}${download ? "&download=1" : ""}`);
 }

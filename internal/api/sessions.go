@@ -29,6 +29,7 @@ func sessionsRouter(d Deps) http.Handler {
 	// Likewise for inline audio/video playback: <video>/<audio> tags can't send
 	// an Authorization header, so fsServeMedia authenticates the query token.
 	r.Get("/{id}/fs/media", func(w http.ResponseWriter, req *http.Request) { fsServeMedia(d, w, req) })
+	r.Get("/{id}/media-view/raw", func(w http.ResponseWriter, req *http.Request) { mediaViewRawHandler(d, w, req) })
 
 	r.Group(func(r chi.Router) {
 		r.Use(d.Auth.RequireUser)
@@ -50,6 +51,7 @@ func sessionsRouter(d Deps) http.Handler {
 		r.Get("/{id}/tasks", func(w http.ResponseWriter, r *http.Request) { listTasks(d, w, r) })
 		r.Get("/{id}/conversation", func(w http.ResponseWriter, r *http.Request) { getConversation(d, w, r) })
 		r.Get("/{id}/token-usage", func(w http.ResponseWriter, r *http.Request) { sessionTokenUsage(d, w, r) })
+		r.Get("/{id}/media-view/info", func(w http.ResponseWriter, r *http.Request) { mediaViewInfoHandler(d, w, r) })
 
 		// Session-scoped code, git, and filesystem routes (ported in parallel).
 		registerCodeRoutes(r, d)

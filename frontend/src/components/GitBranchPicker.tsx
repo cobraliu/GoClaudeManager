@@ -4,7 +4,12 @@ import {
   gitCheckoutBranch,
   gitPull,
   getActiveCwdSessions,
+  getGitBase,
+  getGitRepos,
+  setGitBase,
+  GIT_BASE_EVENT,
   GitCheckoutConflictError,
+  type GitReposResponse,
   type ActiveCwdSession,
   type GitBranchInfo,
 } from "../api/sessionApi";
@@ -530,4 +535,326 @@ export function GitPullButton({
       )}
     </div>
   );
+}
+
+/* ─── Git menu — one dropdown for the FILES header: checkout branch, pull, full panel ─── */
+export function GitMenu({
+  sessionId, refreshKey, onChanged, onOpenPanel,
+}: {
+  sessionId: string;
+  refreshKey?: number;
+  /** After a checkout or pull, so the file tree can refresh. */
+  onChanged?: () => void;
+  /** Opens the existing Git panel modal; the item is hidden when absent. */
+  onOpenPanel?: () => void;
+}) {
+  const [info, setInfo] = useState<GitBranchInfo | null>(null);
+  const [view, setView] = useState<"closed" | "menu" | "branches" | "base">("closed");
+  const [base, setBase] = useState(() => getGitBase(sessionId));
+  const [repos, setRepos] = useState<GitReposResponse | null>(null);
+  const [reposErr, setReposErr] = useState<string | null>(null);
+  const [baseInput, setBaseInput] = useState("");
+  const [filter, setFilter] = useState("");
+  const [pending, setPending] = useState<{ branch: string; remote: boolean } | null>(null);
+  const [pulling, setPulling] = useState(false);
+  const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  const reload = useCallback(() => {
+    getGitBranches(sessionId).then(setInfo).catch(() => setInfo({ current: "", local: [] }));
+  }, [sessionId]);
+  useEffect(() => { reload(); }, [reload, refreshKey, base]);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  // Base chosen elsewhere (another pane of this session) → follow it.
+  useEffect(() => {
+    setBase(getGitBase(sessionId));
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId: string; base: string }>).detail;
+      if (d?.sessionId === sessionId) setBase(d.base);
+    };
+    window.addEventListener(GIT_BASE_EVENT, on);
+    return () => window.removeEventListener(GIT_BASE_EVENT, on);
+  }, [sessionId]);
+
+  const openBasePicker = () => {
+    setView("base");
+    setBaseInput(base || ".");
+    setRepos(null);
+    setReposErr(null);
+    getGitRepos(sessionId).then(setRepos, (e) => setReposErr(String(e).replace(/^Error:\s*/, "")));
+  };
+
+  const chooseBase = (b: string) => {
+    const v = b.trim() === "." ? "" : b.trim().replace(/\/+$/, "");
+    setView("closed");
+    if (v === base) return;
+    setGitBase(sessionId, v);
+    setBase(v);
+    setInfo(null);
+    // Validate right away: a bad path would otherwise fail every git view.
+    getGitBranches(sessionId).then(setInfo, (e) => {
+      setGitBase(sessionId, base);
+      setBase(base);
+      showToast({ kind: "err", text: String(e).replace(/^Error:\s*/, "") });
+    }).finally(() => onChanged?.());
+  };
+
+  const open = view !== "closed";
+  // Anchored to the button's right edge (the menu sits at the row's end), fixed so
+  // the narrow FILES column's overflow:hidden can't clip it.
+  useEffect(() => {
+    if (!open) return;
+    const update = () => {
+      const r = btnRef.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 2, right: Math.max(4, window.innerWidth - r.right) });
+    };
+    update();
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setView("closed");
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setView("closed"); };
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const isRepo = !!info && (info.local.length > 0 || !!info.current);
+  const current = info?.current ?? "";
+  const f = filter.trim().toLowerCase();
+  const localBranches = (info?.local ?? []).filter(b => !f || b.toLowerCase().includes(f));
+  const remoteBranches = (info?.remote_only ?? []).filter(b => !f || b.toLowerCase().includes(f));
+
+  const showToast = (t: { kind: "ok" | "err"; text: string }) => {
+    setToast(t);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 5000);
+  };
+
+  const doPull = async () => {
+    setView("closed");
+    if (pulling) return;
+    setPulling(true);
+    try {
+      const r = await gitPull(sessionId);
+      showToast({ kind: "ok", text: r.output?.split("\n")[0] || "Already up to date" });
+      reload();
+      onChanged?.();
+    } catch (e) {
+      showToast({ kind: "err", text: String(e).replace(/^Error:\s*/, "") });
+    } finally {
+      setPulling(false);
+    }
+  };
+
+  const pick = (branch: string, remote: boolean) => {
+    setView("closed");
+    if (!remote && branch === current) return;
+    setPending({ branch, remote });
+  };
+
+  const item = (key: string, icon: React.ReactNode, label: React.ReactNode, onClick: () => void, opts: { disabled?: boolean; title?: string; trail?: string } = {}) => (
+    <div
+      key={key}
+      title={opts.title}
+      onClick={opts.disabled ? undefined : onClick}
+      style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px", fontSize: 12, cursor: opts.disabled ? "default" : "pointer", color: opts.disabled ? "var(--text-faint)" : "var(--text-body)", whiteSpace: "nowrap" }}
+      onMouseEnter={(e) => { if (!opts.disabled) e.currentTarget.style.background = "var(--bg-hover)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+    >
+      <span style={{ width: 14, textAlign: "center", flexShrink: 0, color: "var(--text-muted)" }}>{icon}</span>
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
+      {opts.trail && <span style={{ color: "var(--text-faint)", fontSize: 10 }}>{opts.trail}</span>}
+    </div>
+  );
+
+  const branchRow = (b: string, remote: boolean) => {
+    const on = !remote && b === current;
+    return (
+      <div
+        key={(remote ? "r-" : "l-") + b}
+        onClick={() => pick(b, remote)}
+        title={remote ? "Fetch from origin and create a local tracking branch" : b}
+        style={{ padding: "4px 10px", fontSize: 12, fontFamily: "monospace", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, background: on ? "rgba(88,166,255,0.12)" : "transparent", color: on ? "var(--accent-blue)" : "var(--text-body)" }}
+        onMouseEnter={(e) => { if (!on) e.currentTarget.style.background = "var(--bg-hover)"; }}
+        onMouseLeave={(e) => { if (!on) e.currentTarget.style.background = "transparent"; }}
+      >
+        <span style={{ width: 10, textAlign: "center", color: remote ? "var(--accent-amber)" : undefined }}>{remote ? "↓" : on ? "✓" : ""}</span>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {remote && <span style={{ color: "var(--text-faint)" }}>origin/</span>}{b}
+        </span>
+      </div>
+    );
+  };
+
+  const branchIcon = (
+    <svg width={11} height={11} viewBox="0 0 16 16" fill="currentColor" style={{ flexShrink: 0 }}>
+      <path d="M11.75 2.5a.75.75 0 100 1.5.75.75 0 000-1.5zm-2.25.75a2.25 2.25 0 113 2.122V6A2.5 2.5 0 0110 8.5H6a1 1 0 00-1 1v1.128a2.251 2.251 0 11-1.5 0V5.372a2.25 2.25 0 111.5 0v1.836A2.492 2.492 0 016 7h4a1 1 0 001-1v-.628A2.25 2.25 0 019.5 3.25zM4.25 12a.75.75 0 100 1.5.75.75 0 000-1.5zM3.5 3.25a.75.75 0 111.5 0 .75.75 0 01-1.5 0z" />
+    </svg>
+  );
+
+  return (
+    <div ref={boxRef} style={{ position: "relative", display: "inline-block", flexShrink: 0 }}>
+      <button
+        ref={btnRef}
+        onClick={() => { setFilter(""); setView(v => (v === "closed" ? "menu" : "closed")); }}
+        title={[
+          "Git",
+          `Base: ${base || ". (session directory)"}`,
+          info ? (isRepo ? `Branch: ${current || "(detached)"}${info.dirty ? " — uncommitted changes" : ""}` : "Not a git repository") : "",
+          pulling ? "Pulling…" : "",
+        ].filter(Boolean).join("\n")}
+        style={{
+          width: 24, height: 22, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
+          background: open ? "color-mix(in srgb, var(--accent-blue) 18%, transparent)" : "transparent",
+          border: `1px solid ${open ? "var(--accent-blue)" : "transparent"}`, borderRadius: 4,
+          color: open ? "var(--accent-blue)" : "var(--text-secondary)",
+          cursor: pulling ? "wait" : "pointer", opacity: pulling ? 0.55 : 1,
+        }}
+      >
+        <svg width={13} height={13} viewBox="0 0 16 16" fill="currentColor">
+          <path d="M11.75 2.5a.75.75 0 100 1.5.75.75 0 000-1.5zm-2.25.75a2.25 2.25 0 113 2.122V6A2.5 2.5 0 0110 8.5H6a1 1 0 00-1 1v1.128a2.251 2.251 0 11-1.5 0V5.372a2.25 2.25 0 111.5 0v1.836A2.492 2.492 0 016 7h4a1 1 0 001-1v-.628A2.25 2.25 0 019.5 3.25zM4.25 12a.75.75 0 100 1.5.75.75 0 000-1.5zM3.5 3.25a.75.75 0 111.5 0 .75.75 0 01-1.5 0z" />
+        </svg>
+      </button>
+
+      {open && pos && (
+        <div style={{ position: "fixed", top: pos.top, right: pos.right, zIndex: 4000, background: "var(--bg-surface)", border: "1px solid var(--border-strong)", borderRadius: 6, boxShadow: "0 4px 12px rgba(0,0,0,0.4)", minWidth: 230, maxWidth: 360, padding: view === "menu" ? "4px 0" : 0 }}>
+          {view === "menu" ? (
+            <>
+              {item("base", "📂",
+                <>Base path: <bdi style={{ fontFamily: "monospace", color: "var(--accent-blue)" }}>{base || "."}</bdi></>,
+                openBasePicker,
+                { trail: "›", title: "The repository the Git menu, Git panel and commit list work on (default: the session directory)" })}
+              <div style={{ borderTop: "1px solid var(--bg-hover)", margin: "3px 0" }} />
+              {item("branch", branchIcon,
+                <>Checkout branch: <bdi style={{ fontFamily: "monospace", color: "var(--accent-blue)" }}>{current || (isRepo ? "(detached)" : "—")}</bdi></>,
+                () => { setFilter(""); setView("branches"); },
+                { disabled: !isRepo, trail: "›", title: isRepo ? "Switch to another branch" : "Not a git repository" })}
+              {item("pull", "↓", pulling ? "Pulling…" : "Pull", doPull, { disabled: !isRepo || pulling, title: "git pull --ff-only" })}
+              {onOpenPanel && item("panel", "⎇", "Git Panel", () => { setView("closed"); onOpenPanel(); }, { title: "Status, commits, diff, push…" })}
+            </>
+          ) : view === "base" ? (
+            <>
+              <form
+                onSubmit={(e) => { e.preventDefault(); chooseBase(baseInput); }}
+                style={{ display: "flex", alignItems: "center", gap: 4, padding: 6, borderBottom: "1px solid var(--bg-hover)" }}
+              >
+                <button type="button" onClick={() => setView("menu")} title="Back" style={{ background: "transparent", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 13, padding: "0 4px" }}>‹</button>
+                <input
+                  autoFocus
+                  value={baseInput}
+                  onChange={(e) => setBaseInput(e.target.value)}
+                  placeholder="Path relative to the session dir, e.g. ./backend"
+                  spellCheck={false}
+                  style={{ flex: 1, minWidth: 0, background: "var(--bg-base)", border: "1px solid var(--text-faintest)", borderRadius: 4, padding: "3px 6px", color: "var(--text-body)", fontSize: 11, fontFamily: "monospace", outline: "none" }}
+                />
+                <button type="submit" style={{ background: "var(--accent-blue)", color: "#fff", border: "none", borderRadius: 4, fontSize: 11, padding: "3px 8px", cursor: "pointer" }}>Use</button>
+              </form>
+              <div style={{ maxHeight: 320, overflowY: "auto", padding: "4px 0" }}>
+                <div style={{ padding: "2px 10px", fontSize: 9, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Repositories in the session directory</div>
+                {reposErr && <div style={{ padding: "6px 10px", fontSize: 11, color: "var(--accent-red)" }}>{reposErr}</div>}
+                {!repos && !reposErr && <div style={{ padding: "6px 10px", fontSize: 11, color: "var(--text-faint)" }}>Scanning…</div>}
+                {repos && (() => {
+                  const list = repos.repos.length && repos.repos[0] === "." ? repos.repos : repos.cwd_in_repo ? [".", ...repos.repos] : repos.repos;
+                  if (!list.length) return <div style={{ padding: "6px 10px", fontSize: 11, color: "var(--text-faint)" }}>No git repositories found (4 levels deep). Type a path above.</div>;
+                  return list.map(p => {
+                    const on = (p === "." ? "" : p) === base;
+                    return (
+                      <div
+                        key={p}
+                        onClick={() => chooseBase(p)}
+                        title={p === "." ? repos.cwd : `${repos.cwd.replace(/\/$/, "")}/${p}`}
+                        style={{ padding: "4px 10px", fontSize: 12, fontFamily: "monospace", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, background: on ? "rgba(88,166,255,0.12)" : "transparent", color: on ? "var(--accent-blue)" : "var(--text-body)" }}
+                        onMouseEnter={(e) => { if (!on) e.currentTarget.style.background = "var(--bg-hover)"; }}
+                        onMouseLeave={(e) => { if (!on) e.currentTarget.style.background = "transparent"; }}
+                      >
+                        <span style={{ width: 10, textAlign: "center" }}>{on ? "✓" : ""}</span>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p === "." ? ". (session directory)" : p}</span>
+                      </div>
+                    );
+                  });
+                })()}
+                {repos?.truncated && <div style={{ padding: "4px 10px", fontSize: 10, color: "var(--text-faint)" }}>List truncated — type a path above.</div>}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 4, padding: 6, borderBottom: "1px solid var(--bg-hover)" }}>
+                <button onClick={() => setView("menu")} title="Back" style={{ background: "transparent", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 13, padding: "0 4px" }}>‹</button>
+                <input
+                  autoFocus
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && localBranches.length + remoteBranches.length === 1) pick(localBranches[0] ?? remoteBranches[0], !localBranches.length); }}
+                  placeholder="Filter branches…"
+                  style={{ flex: 1, minWidth: 0, background: "var(--bg-base)", border: "1px solid var(--text-faintest)", borderRadius: 4, padding: "3px 6px", color: "var(--text-body)", fontSize: 11, outline: "none" }}
+                />
+              </div>
+              <div style={{ maxHeight: 320, overflowY: "auto", padding: "4px 0" }}>
+                {localBranches.length === 0 && remoteBranches.length === 0 && (
+                  <div style={{ padding: "6px 10px", fontSize: 11, color: "var(--text-faint)" }}>No matches</div>
+                )}
+                {localBranches.length > 0 && (
+                  <div style={{ padding: "2px 10px", fontSize: 9, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Local</div>
+                )}
+                {localBranches.map(b => branchRow(b, false))}
+                {remoteBranches.length > 0 && (
+                  <div style={{ padding: "6px 10px 2px", fontSize: 9, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.05em", borderTop: localBranches.length > 0 ? "1px solid var(--bg-hover)" : "none", marginTop: localBranches.length > 0 ? 4 : 0 }}>Remote (origin) — picking will fetch & track</div>
+                )}
+                {remoteBranches.map(b => branchRow(b, true))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {toast && (
+        <div
+          onClick={() => setToast(null)}
+          style={{
+            position: "absolute", top: "calc(100% + 4px)", right: 0, zIndex: 200, cursor: "pointer",
+            background: toast.kind === "ok" ? "rgba(46,160,67,0.95)" : "rgba(248,81,73,0.95)",
+            color: "#fff", fontSize: 11, padding: "4px 8px", borderRadius: 4, width: "max-content",
+            maxWidth: 320, whiteSpace: "pre-wrap", wordBreak: "break-word", boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
+          }}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      {pending && (
+        <BranchCheckoutConfirm
+          sessionId={sessionId}
+          branch={pending.branch}
+          remote={pending.remote}
+          onCancel={() => setPending(null)}
+          onDone={() => { setPending(null); reload(); onChanged?.(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The session's git base path ("" = cwd), live-updated when the Git menu changes it. */
+export function useGitBase(sessionId: string): string {
+  const [base, setBase] = useState(() => getGitBase(sessionId));
+  useEffect(() => {
+    setBase(getGitBase(sessionId));
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId: string; base: string }>).detail;
+      if (d?.sessionId === sessionId) setBase(d.base);
+    };
+    window.addEventListener(GIT_BASE_EVENT, on);
+    return () => window.removeEventListener(GIT_BASE_EVENT, on);
+  }, [sessionId]);
+  return base;
 }

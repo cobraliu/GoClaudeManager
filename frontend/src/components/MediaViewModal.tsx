@@ -1,0 +1,231 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { getMediaViewInfo, getMediaViewText, mediaViewUrl, type MediaViewEntry, type MediaViewInfo } from "../api/sessionApi";
+import { ago, fmtTime, humanSize } from "./FileInfoButton";
+
+// Media viewer: open an image/video/text file by path — mainly files a session wrote to
+// /tmp, which the FILES tree (cwd only) can't reach. A directory path lists
+// its subdirs + media files (newest first) so you can browse to the file.
+
+const LAST_KEY = "mediaview.lastPath";
+
+function parentOf(p: string): string {
+  const t = p.replace(/\/+$/, "");
+  const i = t.lastIndexOf("/");
+  return i <= 0 ? "/" : t.slice(0, i);
+}
+
+export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId: string; initialPath?: string; onClose: () => void }) {
+  const [input, setInput] = useState(() => initialPath || localStorage.getItem(LAST_KEY) || "/tmp");
+  const [dir, setDir] = useState<MediaViewInfo | null>(null);
+  const [file, setFile] = useState<MediaViewEntry | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [actualSize, setActualSize] = useState(false);
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 760);
+  const reqSeq = useRef(0);
+
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 760);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const loadDir = useCallback(async (path: string, select?: string) => {
+    const seq = ++reqSeq.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const info = await getMediaViewInfo(sessionId, path);
+      if (seq !== reqSeq.current) return;
+      if (info.kind === "dir") {
+        setDir(info);
+        setInput(info.path);
+        localStorage.setItem(LAST_KEY, info.path);
+        if (select !== undefined) setFile(info.entries?.find((e) => e.path === select) ?? null);
+      } else {
+        // A file: show it, and list its folder so neighbours are one click away.
+        const entry: MediaViewEntry = { name: info.path.split("/").pop() || info.path, path: info.path, kind: info.kind, size: info.size ?? 0, mtime: info.mtime };
+        setFile(entry);
+        setActualSize(false);
+        setInput(info.path);
+        localStorage.setItem(LAST_KEY, info.path);
+        const parent = await getMediaViewInfo(sessionId, parentOf(info.path)).catch(() => null);
+        if (seq === reqSeq.current && parent?.kind === "dir") setDir(parent);
+      }
+    } catch (e) {
+      if (seq === reqSeq.current) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === reqSeq.current) setLoading(false);
+    }
+  }, [sessionId]);
+
+  useEffect(() => { void loadDir(input); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const media = useMemo(() => (dir?.entries ?? []).filter((e) => e.kind !== "dir"), [dir]);
+  const idx = file ? media.findIndex((e) => e.path === file.path) : -1;
+  const step = useCallback((d: number) => {
+    if (!media.length) return;
+    const next = media[(idx + d + media.length) % media.length];
+    setFile(next);
+    setActualSize(false);
+    setInput(next.path);
+  }, [media, idx]);
+
+  const pick = (e: MediaViewEntry) => {
+    if (e.kind === "dir") { setFile(null); void loadDir(e.path); return; }
+    setFile(e);
+    setActualSize(false);
+    setInput(e.path);
+    localStorage.setItem(LAST_KEY, e.path);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { onClose(); return; }
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); step(1); }
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, step]);
+
+  const btn: React.CSSProperties = {
+    background: "var(--border)", color: "var(--text-secondary)", fontSize: 11, padding: "3px 9px",
+    border: "1px solid var(--text-faintest)", borderRadius: 4, cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap",
+  };
+
+  const list = (
+    <div style={{ overflowY: "auto", fontSize: 12, minHeight: 0, flex: narrow ? "0 0 32%" : undefined, width: narrow ? undefined : 270, flexShrink: 0, borderRight: narrow ? "none" : "1px solid var(--bg-hover)", borderBottom: narrow ? "1px solid var(--bg-hover)" : "none" }}>
+      {dir && (
+        <>
+          <div style={{ padding: "4px 10px", color: "var(--text-faint)", fontSize: 11, borderBottom: "1px solid var(--bg-hover)", position: "sticky", top: 0, background: "var(--bg-modal)" }}>
+            {media.length} files{dir.skipped ? ` · ${dir.skipped} binary/other hidden` : ""}{dir.truncated ? " · truncated" : ""}
+          </div>
+          {dir.path !== "/" && (
+            <Row icon="↰" name=".." sub="parent folder" active={false} onClick={() => { setFile(null); void loadDir(parentOf(dir.path)); }} />
+          )}
+          {dir.entries?.map((e) => (
+            <Row
+              key={e.path}
+              icon={e.kind === "dir" ? "📁" : e.kind === "image" ? "🖼" : e.kind === "video" ? "🎬" : "📄"}
+              name={e.name}
+              sub={e.kind === "dir" ? ago(e.mtime) : `${humanSize(e.size)} · ${ago(e.mtime)}`}
+              title={`${e.path}\n${fmtTime(e.mtime)}`}
+              active={file?.path === e.path}
+              onClick={() => pick(e)}
+            />
+          ))}
+          {dir.entries?.length === 0 && <div style={{ padding: 12, color: "var(--text-faint)" }}>No images, videos, text files or folders here.</div>}
+        </>
+      )}
+    </div>
+  );
+
+  const preview = (
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      {file ? (
+        <>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 10px", borderBottom: "1px solid var(--bg-hover)", fontSize: 11, color: "var(--text-muted)", flexWrap: "wrap" }}>
+            <span style={{ color: "var(--text-primary)", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }} title={file.path}>{file.name}</span>
+            <span>{humanSize(file.size)} · {fmtTime(file.mtime)}</span>
+            {idx >= 0 && media.length > 1 && <span>· {idx + 1}/{media.length}</span>}
+            <div style={{ flex: 1 }} />
+            {media.length > 1 && <><button style={btn} onClick={() => step(-1)} title="Previous (←)">‹</button><button style={btn} onClick={() => step(1)} title="Next (→)">›</button></>}
+            {file.kind === "image" && <button style={btn} onClick={() => setActualSize((v) => !v)}>{actualSize ? "Fit" : "1:1"}</button>}
+            {file.kind === "text" && <button style={btn} onClick={() => setActualSize((v) => !v)}>{actualSize ? "No wrap" : "Wrap"}</button>}
+            <a style={{ ...btn, textDecoration: "none" }} href={mediaViewUrl(sessionId, file.path)} target="_blank" rel="noreferrer">Open in tab</a>
+            <a style={{ ...btn, textDecoration: "none" }} href={mediaViewUrl(sessionId, file.path, true)}>Download</a>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", alignItems: actualSize || file.kind === "text" ? "flex-start" : "center", justifyContent: actualSize || file.kind === "text" ? "flex-start" : "center", background: "var(--bg-deep)", padding: 8 }}>
+            {file.kind === "text" ? (
+              <TextView key={file.path + file.mtime} sessionId={sessionId} path={file.path} wrap={actualSize} />
+            ) : file.kind === "image" ? (
+              <img
+                key={file.path + file.mtime}
+                src={mediaViewUrl(sessionId, file.path)}
+                alt={file.name}
+                onClick={() => setActualSize((v) => !v)}
+                style={actualSize ? { cursor: "zoom-out" } : { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", cursor: "zoom-in" }}
+              />
+            ) : (
+              <video key={file.path + file.mtime} src={mediaViewUrl(sessionId, file.path)} controls preload="metadata" style={{ maxWidth: "100%", maxHeight: "100%" }} />
+            )}
+          </div>
+        </>
+      ) : (
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-faint)", fontSize: 12, padding: 16, textAlign: "center" }}>
+          {loading ? "Loading…" : "Pick an image, video or text file, or enter a path above."}
+        </div>
+      )}
+    </div>
+  );
+
+  return createPortal(
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 5000, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: narrow ? 4 : 16 }}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: "min(1200px, 100%)", height: narrow ? "94vh" : "86vh", display: "flex", flexDirection: "column", background: "var(--bg-modal)", border: "1px solid var(--border)", borderRadius: 8, boxShadow: "0 12px 40px rgba(0,0,0,0.45)", overflow: "hidden", color: "var(--text-primary)" }}
+      >
+        <form
+          onSubmit={(e) => { e.preventDefault(); void loadDir(input.trim()); }}
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--bg-hover)" }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600, flexShrink: 0 }}>👁 Viewer</span>
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="/tmp/… — image/video/text file or folder (relative = session dir)"
+            spellCheck={false}
+            style={{ flex: 1, minWidth: 0, fontSize: 12, fontFamily: "monospace", padding: "4px 8px", background: "var(--bg-base)", color: "var(--text-primary)", border: "1px solid var(--border)", borderRadius: 4 }}
+          />
+          <button type="submit" style={btn} disabled={loading}>{loading ? "…" : "Open"}</button>
+          <button type="button" style={btn} title="Reload folder" onClick={() => dir && void loadDir(dir.path, file?.path)}>↻</button>
+          <button type="button" onClick={onClose} title="Close (Esc)" style={{ background: "none", border: "none", color: "var(--text-muted)", fontSize: 16, cursor: "pointer", padding: "0 4px" }}>✕</button>
+        </form>
+        {error && <div style={{ padding: "6px 12px", color: "var(--accent-red)", fontSize: 12, borderBottom: "1px solid var(--bg-hover)" }}>{error}</div>}
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: narrow ? "column" : "row" }}>
+          {list}
+          {preview}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function Row({ icon, name, sub, title, active, onClick }: { icon: string; name: string; sub: string; title?: string; active: boolean; onClick: () => void }) {
+  return (
+    <div
+      onClick={onClick}
+      title={title}
+      style={{ display: "flex", alignItems: "center", gap: 7, padding: "4px 10px", cursor: "pointer", background: active ? "var(--bg-hover)" : undefined, borderLeft: `2px solid ${active ? "var(--accent-blue, #4a90e2)" : "transparent"}` }}
+    >
+      <span style={{ width: 16, textAlign: "center", flexShrink: 0 }}>{icon}</span>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: active ? "var(--text-bright)" : "var(--text-primary)" }}>{name}</div>
+        <div style={{ fontSize: 10, color: "var(--text-faint)" }}>{sub}</div>
+      </div>
+    </div>
+  );
+}
+
+function TextView({ sessionId, path, wrap }: { sessionId: string; path: string; wrap: boolean }) {
+  const [data, setData] = useState<{ text: string; truncated: boolean } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getMediaViewText(sessionId, path).then((d) => live && setData(d), (e) => live && setErr(e instanceof Error ? e.message : String(e)));
+    return () => { live = false; };
+  }, [sessionId, path]);
+  if (err) return <div style={{ color: "var(--accent-red)", fontSize: 12 }}>{err}</div>;
+  if (!data) return <div style={{ color: "var(--text-faint)", fontSize: 12 }}>Loading…</div>;
+  return (
+    <div style={{ width: "100%" }}>
+      {data.truncated && <div style={{ fontSize: 11, color: "var(--accent-yellow, #c9a227)", marginBottom: 6 }}>Showing the first 1 MB — download for the full file.</div>}
+      <pre style={{ margin: 0, fontSize: 12, lineHeight: 1.45, fontFamily: "monospace", color: "var(--text-primary)", whiteSpace: wrap ? "pre-wrap" : "pre", wordBreak: wrap ? "break-all" : undefined, tabSize: 4 }}>{data.text || "(empty file)"}</pre>
+    </div>
+  );
+}

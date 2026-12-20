@@ -19,6 +19,7 @@ import (
 func registerGitRoutes(r chi.Router, d Deps) {
 	r.Get("/{id}/git", func(w http.ResponseWriter, r *http.Request) { gitInfo(d, w, r) })
 	r.Get("/{id}/git/search", func(w http.ResponseWriter, r *http.Request) { gitSearch(d, w, r) })
+	r.Get("/{id}/git/repos", func(w http.ResponseWriter, r *http.Request) { gitReposHandler(d, w, r) })
 	r.Get("/{id}/git/branches", func(w http.ResponseWriter, r *http.Request) { gitBranches(d, w, r) })
 	r.Get("/{id}/git/graph", func(w http.ResponseWriter, r *http.Request) { gitGraph(d, w, r) })
 	r.Get("/{id}/git/active-cwd-sessions", func(w http.ResponseWriter, r *http.Request) { gitActiveCwdSessions(d, w, r) })
@@ -61,7 +62,7 @@ func registerGitRoutes(r chi.Router, d Deps) {
 // mirroring _require_session_repo: 404 if not owned, 400 if not a repo. Returns
 // nil after writing the response on failure.
 func gitRequireRepo(d Deps, w http.ResponseWriter, r *http.Request) *model.Session {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return nil
 	}
@@ -75,7 +76,7 @@ func gitRequireRepo(d Deps, w http.ResponseWriter, r *http.Request) *model.Sessi
 // ── GET /{id}/git ────────────────────────────────────────────────────────────
 
 func gitInfo(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -103,7 +104,7 @@ func gitInfo(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── GET /{id}/git/search ─────────────────────────────────────────────────────
 
 func gitSearch(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -122,7 +123,7 @@ func gitSearch(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── GET /{id}/git/branches ───────────────────────────────────────────────────
 
 func gitBranches(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -146,7 +147,7 @@ func gitBranches(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── GET /{id}/git/graph ──────────────────────────────────────────────────────
 
 func gitGraph(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -175,7 +176,7 @@ func gitGraph(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── GET /{id}/git/active-cwd-sessions ────────────────────────────────────────
 
 func gitActiveCwdSessions(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -194,7 +195,9 @@ func gitActiveCwdSessions(d Deps, w http.ResponseWriter, r *http.Request) {
 		if o.Status != model.StatusRunning && o.Status != model.StatusDetached {
 			continue
 		}
-		if realpath(o.Cwd) != targetCwd {
+		// Same directory, or nested either way: a checkout in the git base
+		// changes files under any session working inside it.
+		if oc := realpath(o.Cwd); !pathWithin(oc, targetCwd) && !pathWithin(targetCwd, oc) {
 			continue
 		}
 		var lastAct any
@@ -221,7 +224,7 @@ type gitCheckoutBody struct {
 }
 
 func gitCheckout(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -264,7 +267,7 @@ func gitCheckout(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── POST /{id}/git/init ──────────────────────────────────────────────────────
 
 func gitInitRepo(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -283,7 +286,7 @@ type gitignoreBody struct {
 }
 
 func gitUpdateGitignore(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -305,7 +308,7 @@ type gitRemoteBody struct {
 }
 
 func gitSetRemote(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -325,7 +328,7 @@ func gitSetRemote(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── POST /{id}/git/push ──────────────────────────────────────────────────────
 
 func gitPush(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -496,7 +499,7 @@ type gitCommitBody struct {
 // is now always user-supplied — there is no auto-generation. An empty message is
 // rejected so a commit is never made with a placeholder subject.
 func gitCommit(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
@@ -552,7 +555,7 @@ func gitRollback(d Deps, w http.ResponseWriter, r *http.Request) {
 // ── GET /{id}/git/show/{commit_hash} ─────────────────────────────────────────
 
 func gitShow(d Deps, w http.ResponseWriter, r *http.Request) {
-	s := resolveOwned(d, w, r)
+	s := resolveGitSession(d, w, r)
 	if s == nil {
 		return
 	}
