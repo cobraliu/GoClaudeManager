@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -282,5 +283,41 @@ func TestListDir(t *testing.T) {
 	// Dirs first: first entry should be "sub".
 	if len(entries) == 0 || entries[0].Name != "sub" || entries[0].Type != "dir" {
 		t.Fatalf("expected 'sub' dir first, got %+v", entries)
+	}
+}
+
+func TestListAllFiles(t *testing.T) {
+	root := buildTestTree(t)
+	if err := os.WriteFile(filepath.Join(root, ".hidden"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths, truncated, err := ListAllFiles(root, defaultSkip(), false, 1000)
+	if err != nil || truncated {
+		t.Fatalf("ListAllFiles: %v truncated=%v", err, truncated)
+	}
+	got := map[string]bool{}
+	for _, p := range paths {
+		got[p] = true
+	}
+	for _, want := range []string{"README.md", "main.go", "sub/util.go", "bin.dat", "big.txt"} {
+		if !got[want] {
+			t.Errorf("missing %s in %v", want, paths)
+		}
+	}
+	if got["node_modules/junk.js"] || got[".hidden"] {
+		t.Errorf("skipped/hidden file listed: %v", paths)
+	}
+	if len(paths) != 5 {
+		t.Errorf("want 5 files, got %v", paths)
+	}
+
+	paths, _, _ = ListAllFiles(root, defaultSkip(), true, 1000)
+	if !slices.Contains(paths, ".hidden") {
+		t.Errorf("hidden=true should include .hidden: %v", paths)
+	}
+
+	paths, truncated, _ = ListAllFiles(root, defaultSkip(), false, 2)
+	if !truncated || len(paths) != 2 {
+		t.Errorf("cap 2: truncated=%v paths=%v", truncated, paths)
 	}
 }

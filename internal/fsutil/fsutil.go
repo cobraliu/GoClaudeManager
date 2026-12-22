@@ -692,6 +692,34 @@ func walkDirs(base string, skipDirs []string, includeHidden bool, fn func(dir st
 	return nil
 }
 
+// ListAllFiles returns the slash-separated relative paths of every file under
+// root (same pruning as SearchNames: skipDirs, marked dirs, hidden unless
+// includeHidden), capped at max. truncated reports that the cap was hit. Feeds
+// the quick-open (Ctrl+P) fuzzy finder, which matches on the client.
+func ListAllFiles(root string, skipDirs []string, includeHidden bool, max int) (paths []string, truncated bool, err error) {
+	base := filepath.Clean(root)
+	if info, err := os.Stat(base); err != nil || !info.IsDir() {
+		return nil, false, ErrNotDir
+	}
+	err = walkDirs(base, skipDirs, includeHidden, func(dir string, entries []os.DirEntry) bool {
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if !includeHidden && strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			if len(paths) >= max {
+				truncated = true
+				return false
+			}
+			paths = append(paths, filepath.ToSlash(mustRel(base, filepath.Join(dir, e.Name()))))
+		}
+		return true
+	})
+	return paths, truncated, err
+}
+
 // ── Flat directory listing (bonus, mirrors files.py list_files) ─────────────
 
 // ListDir returns the immediate entries of the directory at rel under root,

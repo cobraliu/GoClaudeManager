@@ -30,7 +30,7 @@ import { detectFormat, convert, languageFor, type ConfigFormat } from "../lib/co
 import { useFsWatch } from "../lib/useFsWatch";
 import { usePageVisible } from "../hooks/usePageVisible";
 import downloadIcon from "../assets/download.svg";
-import { IconWarning, IconArchive, IconSearch, IconFilePlus, IconFolderPlus, IconUpload, IconDownload, IconRefresh, IconFolderOpen, IconGlobe, IconEye, IconHistory, IconGitFork } from "./icons";
+import { IconWarning, IconArchive, IconSearch, IconFilePlus, IconFolderPlus, IconUpload, IconDownload, IconRefresh, IconFolderOpen, IconGlobe, IconEye, IconHistory, IconGitFork, IconGoToFile } from "./icons";
 import { MediaViewModal } from "./MediaViewModal";
 import { loadTransferLimits, useTransferLimits, toMB } from "../lib/transferLimits";
 
@@ -176,6 +176,8 @@ function MarkdownViewer({ content }: { content: string }) {
 
 // ── HTML Viewer: shared with MobilePage, lives in ./HtmlViewer ───────────
 import { HtmlViewer } from "./HtmlViewer";
+import { showToast, errText } from "./toast";
+import { QuickOpen, rememberRecentFile } from "./QuickOpen";
 
 // ── File tree ─────────────────────────────────────────────────────────────
 
@@ -386,6 +388,8 @@ function FileTreeDir({
     <div>
       <div
         data-fs-path={entry.path}
+        data-fs-dir="1"
+        data-fs-open={state.open ? "1" : undefined}
         onClick={() => { toggle(); onDirClick?.(entry); }}
         onContextMenu={onEntryContextMenu ? (e) => onEntryContextMenu(e, entry) : undefined}
         style={{
@@ -477,6 +481,62 @@ function FileTreeFile({
       {isChanged && <span style={{ color: "var(--accent-amber)", fontSize: 9, flexShrink: 0, paddingRight: 4 }}>●</span>}
     </div>
   );
+}
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** A FileEntry for a file known only by its path (quick open, openPath). */
+function fileEntryForPath(path: string): FileEntry {
+  const name = path.split("/").pop() ?? path;
+  const isSqlite = isSqliteFile(name), isPdf = isPdfFile(name), isArchive = isArchiveFile(name), isColumnar = isColumnarFile(name);
+  return { name, path, type: "file", size: null, is_text: !isSqlite && !isColumnar && !isPdf && !isArchive, is_skipped: false, is_sqlite: isSqlite, is_archive: isArchive };
+}
+
+// ── Drag & drop upload helpers ──────────────────────────────────────────
+
+/** The upload target for a drop at `target`: a folder row → that folder, a
+ *  file row → its folder, anywhere else → the root (""). */
+function dropTargetDir(target: EventTarget | null): { dir: string; row: HTMLElement | null } {
+  const row = (target as HTMLElement | null)?.closest?.("[data-fs-path]") as HTMLElement | null;
+  if (!row) return { dir: "", row: null };
+  const p = row.dataset.fsPath ?? "";
+  if (row.dataset.fsDir) return { dir: p, row };
+  const i = p.lastIndexOf("/");
+  const dir = i < 0 ? "" : p.slice(0, i);
+  const dirRow = dir ? (row.ownerDocument.querySelector(`[data-fs-dir][data-fs-path="${CSS.escape(dir)}"]`) as HTMLElement | null) : null;
+  return { dir, row: dirRow };
+}
+
+/** Files dropped from the OS, folders walked recursively; relpaths keep the
+ *  dropped folder's structure ("photos/2024/a.jpg"). */
+async function collectDroppedFiles(dt: DataTransfer): Promise<{ files: File[]; relpaths: string[] }> {
+  const files: File[] = [];
+  const relpaths: string[] = [];
+  // Entries must be taken synchronously — the DataTransfer empties after the event.
+  const entries = Array.from(dt.items ?? [])
+    .filter((it) => it.kind === "file")
+    .map((it) => it.webkitGetAsEntry?.())
+    .filter((e): e is FileSystemEntry => !!e);
+  if (entries.length === 0) {
+    for (const file of Array.from(dt.files)) { files.push(file); relpaths.push(file.name); }
+    return { files, relpaths };
+  }
+  const walk = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
+    if (entry.isFile) {
+      const file = await new Promise<File>((res, rej) => (entry as FileSystemFileEntry).file(res, rej));
+      files.push(file); relpaths.push(prefix + file.name);
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    for (;;) { // readEntries returns at most ~100 per call
+      const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
+      if (batch.length === 0) break;
+      for (const child of batch) await walk(child, prefix + entry.name + "/");
+    }
+  };
+  for (const e of entries) await walk(e, "");
+  return { files, relpaths };
 }
 
 // ── Root tree (loads top-level entries once) ──────────────────────────────
@@ -715,6 +775,59 @@ const codeViewerComponents: TableComponents<CodeRow> = {
   ),
 };
 
+// ── Find in file ──────────────────────────────────────────────────────────
+// The code view is virtualized (only visible rows exist in the DOM), so the
+// browser's own Ctrl+F can't see most of a long file. FindBar searches the
+// whole content instead; ":123" in the box jumps to a line.
+
+const FIND_MARK = '<mark style="background:#facc15;color:#000;border-radius:2px">';
+
+function escapeRegExp(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+function escapeHtml(s: string) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+/** Wrap matches of `query` in the text parts of highlighted HTML (tags and
+ *  entities left intact; a match that spans a tag isn't marked — the row is
+ *  still highlighted). */
+function markMatches(html: string, query: string): string {
+  if (!query) return html;
+  const re = new RegExp(escapeRegExp(escapeHtml(query)), "gi");
+  return html.split(/(<[^>]*>|&[#a-zA-Z0-9]+;)/).map((part) =>
+    part.startsWith("<") || (part.startsWith("&") && part.endsWith(";")) ? part : part.replace(re, (m) => FIND_MARK + m + "</mark>"),
+  ).join("");
+}
+
+function FindBar({ query, setQuery, count, current, onStep, onClose, inputRef }: {
+  query: string; setQuery: (q: string) => void; count: number; current: number;
+  onStep: (d: 1 | -1) => void; onClose: () => void; inputRef: React.RefObject<HTMLInputElement>;
+}) {
+  const gotoLine = /^:\d+$/.test(query.trim());
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 8px", background: "var(--bg-deep)", borderBottom: "1px solid var(--border)", flexShrink: 0, fontFamily: "system-ui, sans-serif", fontSize: 11 }}>
+      <IconSearch size={12} />
+      <input
+        ref={inputRef}
+        autoFocus
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); onStep(e.shiftKey ? -1 : 1); }
+          else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
+        }}
+        placeholder="Find in file  ( :123 = go to line )"
+        spellCheck={false}
+        style={{ flex: 1, minWidth: 60, maxWidth: 320, fontSize: 12, fontFamily: "monospace", background: "var(--bg-base)", color: "var(--text)", border: "1px solid var(--text-faintest)", borderRadius: 3, padding: "1px 6px", outline: "none" }}
+      />
+      <span style={{ color: query && !gotoLine && count === 0 ? "var(--accent-red)" : "var(--text-faint)", minWidth: 54, whiteSpace: "nowrap" }}>
+        {gotoLine ? "Enter ↵" : query ? (count ? `${current + 1} / ${count}` : "no match") : ""}
+      </span>
+      <button onClick={() => onStep(-1)} disabled={!count} title="Previous (Shift+Enter)" style={findBtn}>↑</button>
+      <button onClick={() => onStep(1)} disabled={!count} title="Next (Enter)" style={findBtn}>↓</button>
+      <button onClick={onClose} title="Close (Esc)" style={findBtn}>✕</button>
+    </div>
+  );
+}
+const findBtn: React.CSSProperties = { fontSize: 11, padding: "0 6px", background: "var(--bg-hover)", color: "var(--text-secondary)", border: "1px solid var(--text-faintest)", borderRadius: 3, cursor: "pointer" };
+
 function CodeViewer({ data, scrollToFirst, diffOnly, noDiff }: { data: FileData; scrollToFirst: boolean; diffOnly?: boolean; noDiff?: boolean }) {
   const virtuosoRef = useRef<TableVirtuosoHandle>(null);
   const addedSet = noDiff ? new Set<number>() : new Set(data.added_lines);
@@ -758,6 +871,57 @@ function CodeViewer({ data, scrollToFirst, diffOnly, noDiff }: { data: FileData;
         return first ? first - 1 : -1;
       })();
 
+  // Find in file / go to line
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cur, setCur] = useState(0);
+  const [flashLn, setFlashLn] = useState<number | null>(null); // go-to-line target
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const isGoto = /^:\d+$/.test(query.trim());
+  const findQ = findOpen && !isGoto ? query : "";
+  const rowOfLine = useMemo(() => {
+    const m = new Map<number, number>();
+    rows.forEach((r, i) => { if (r.type === "line") m.set(r.ln, i); });
+    return m;
+  }, [data.content, diffOnly, visibleSet?.size]); // eslint-disable-line react-hooks/exhaustive-deps
+  const matchLines = useMemo(() => {
+    if (!findQ) return [] as number[];
+    const q = findQ.toLowerCase();
+    const out: number[] = [];
+    lines.forEach((l, i) => { if (rowOfLine.has(i + 1) && l.toLowerCase().includes(q)) out.push(i + 1); });
+    return out;
+  }, [findQ, data.content, rowOfLine]); // eslint-disable-line react-hooks/exhaustive-deps
+  const matchSet = useMemo(() => new Set(matchLines), [matchLines]);
+  const reveal = useCallback((ln: number) => {
+    const idx = rowOfLine.get(ln);
+    if (idx != null) virtuosoRef.current?.scrollToIndex({ index: idx, align: "center" });
+  }, [rowOfLine]);
+  // New query → jump to the first match at/after the top of the file.
+  useEffect(() => {
+    setCur(0);
+    if (matchLines.length) reveal(matchLines[0]);
+  }, [findQ]); // eslint-disable-line react-hooks/exhaustive-deps
+  const step = (d: 1 | -1) => {
+    if (isGoto) {
+      const ln = Math.max(1, Math.min(lines.length, parseInt(query.trim().slice(1), 10)));
+      setFlashLn(ln); reveal(ln);
+      return;
+    }
+    if (!matchLines.length) return;
+    const n = (cur + d + matchLines.length) % matchLines.length;
+    setCur(n); reveal(matchLines[n]);
+  };
+  const openFind = (seed?: string) => {
+    if (seed != null) setQuery(seed);
+    else {
+      const sel = window.getSelection()?.toString() ?? "";
+      if (sel && !sel.includes("\n") && sel.length < 200) setQuery(sel);
+    }
+    setFindOpen(true);
+    window.setTimeout(() => { findInputRef.current?.focus(); findInputRef.current?.select(); }, 0);
+  };
+  const curLn = findQ && matchLines.length ? matchLines[cur] : null;
+
   useEffect(() => {
     if (!scrollToFirst) return;
     if (scrollIndex <= 0) {
@@ -769,12 +933,32 @@ function CodeViewer({ data, scrollToFirst, diffOnly, noDiff }: { data: FileData;
 
   return (
     <div
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && !e.shiftKey && !e.altKey && (e.key === "f" || e.key === "F")) { e.preventDefault(); e.stopPropagation(); openFind(); }
+        else if (mod && (e.key === "g" || e.key === "G")) { e.preventDefault(); e.stopPropagation(); openFind(":"); }
+        else if (e.key === "F3" && findOpen) { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+      }}
       style={{
         flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: "var(--bg-base)",
         fontFamily: '"Cascadia Code","Fira Code",Menlo,Monaco,"Courier New",monospace',
-        fontSize: 13, lineHeight: `${LINE_H}px`,
+        fontSize: 13, lineHeight: `${LINE_H}px`, position: "relative", outline: "none",
       }}
     >
+      {findOpen ? (
+        <FindBar
+          query={query} setQuery={setQuery} count={matchLines.length} current={cur}
+          onStep={step} inputRef={findInputRef}
+          onClose={() => { setFindOpen(false); setFlashLn(null); }}
+        />
+      ) : (
+        <button
+          onClick={() => openFind()}
+          title="Find in file (Ctrl/Cmd+F) · Go to line (Ctrl/Cmd+G)"
+          style={{ position: "absolute", top: 4, right: 14, zIndex: 3, display: "flex", alignItems: "center", padding: "3px 5px", background: "var(--bg-deep)", color: "var(--text-muted)", border: "1px solid var(--border)", borderRadius: 4, cursor: "pointer", opacity: 0.75 }}
+        ><IconSearch size={12} /></button>
+      )}
       {data.truncated && (
         <div style={{ padding: "4px 12px", background: "var(--bg-deep)", color: "var(--text-secondary)", fontSize: 11, borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
           {data.truncated_by === "bytes"
@@ -804,13 +988,16 @@ function CodeViewer({ data, scrollToFirst, diffOnly, noDiff }: { data: FileData;
           const line = lines[ln - 1] ?? "";
           const isAdded = addedSet.has(ln);
           const isRemoved = removedSet.has(ln);
-          const rowBg = isAdded ? "var(--diff-add-bg)" : isRemoved ? "var(--diff-del-bg)" : "transparent";
+          const rowBg = ln === curLn || ln === flashLn ? "rgba(250,204,21,0.22)"
+            : matchSet.has(ln) ? "rgba(250,204,21,0.07)"
+            : isAdded ? "var(--diff-add-bg)" : isRemoved ? "var(--diff-del-bg)" : "transparent";
           let hl = "";
           try {
             hl = hljs.highlight(line || " ", { language: data.language, ignoreIllegals: true }).value;
           } catch {
-            hl = (line || " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            hl = escapeHtml(line || " ");
           }
+          if (findQ && matchSet.has(ln)) hl = markMatches(hl, findQ);
           return (
             <>
               <td style={{
@@ -1662,7 +1849,7 @@ function ViewerHeader({
               onClick={() => {
                 const bytes = new Blob([fileData.content]).size;
                 if (bytes > 500 * 1024) {
-                  alert(`File is too large to copy (${(bytes / 1024).toFixed(0)} KB). Limit is 500 KB.`);
+                  showToast(`File is too large to copy (${(bytes / 1024).toFixed(0)} KB). Limit is 500 KB.`, "error");
                   return;
                 }
                 copyText(fileData.content);
@@ -1761,9 +1948,21 @@ function ViewerHeader({
   );
 }
 
+/** Thin banner: background refresh is failing, so what's shown may be old. */
+function StaleBanner() {
+  return (
+    <div style={{ padding: "2px 12px", fontSize: 11, background: "rgba(217,119,6,0.15)", color: "var(--accent-amber)", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+      ⚠ Can't reach the server to refresh — showing the last loaded version. Retrying…
+    </div>
+  );
+}
+
 function ViewerContent({
-  sessionId, entry, fileData, fileLoading, scrollToFirst, viewMode, mdPreview, noDiff,
+  sessionId, entry, fileData, fileLoading, scrollToFirst, viewMode, mdPreview, noDiff, loadError, onRetry,
 }: {
+  /** The file failed to load (shown instead of an empty pane). */
+  loadError?: string | null;
+  onRetry?: () => void;
   sessionId: string;
   entry: FileEntry | null;
   fileData: FileData | null;
@@ -1812,6 +2011,15 @@ function ViewerContent({
   if (showDocx) return <DocxViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
   if (showXlsx) return <XlsxViewer key={entry.path} sessionId={sessionId} path={entry.path} />;
   if (fileLoading && !fileData) return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-faint)", fontSize: 12 }}>Loading…</div>;
+  if (!fileData && loadError) return (
+    <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>
+      <div style={{ textAlign: "center", maxWidth: 420, padding: 16 }}>
+        <div style={{ color: "var(--accent-red)", marginBottom: 6 }}>Couldn't open this file</div>
+        <div style={{ color: "var(--text-faint)", fontSize: 11, marginBottom: 10, wordBreak: "break-word" }}>{loadError}</div>
+        {onRetry && <button onClick={onRetry} style={{ fontSize: 11, padding: "3px 12px", background: "var(--bg-hover)", color: "var(--text-secondary)", border: "1px solid var(--text-faintest)", borderRadius: 4, cursor: "pointer" }}>Retry</button>}
+      </div>
+    </div>
+  );
   if (showHtml) return <HtmlViewer key={fileData!.path + ":html"} sessionId={sessionId} path={fileData!.path} initialContent={fileData!.content} />;
   if (showJsonlTable) return <JsonlViewer key={fileData!.path + ":jsonl"} content={fileData!.content} />;
   if (fileData?.is_binary) return (
@@ -1906,6 +2114,9 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
 }) {
   const [fileData, setFileData] = useState<FileData | null>(null);
   const [fileLoading, setFileLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false); // background refresh failing
+  const [reloadKey, setReloadKey] = useState(0);
   const [viewMode, setViewMode] = useState<"full" | "diff" | "split">(initViewMode);
   const [changedFiles, setChangedFiles] = useState<ChangedFile[]>([]);
   const [editing, setEditing] = useState(false);
@@ -1945,9 +2156,11 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
     let mounted = true;
     setFileData(null);
     setFileLoading(true);
+    setLoadError(null);
+    setStale(false);
     const fetch = (opts?: { metaOnly?: boolean }) => getCodeFile(sessionId, path, opts)
       .then(d => { if (mounted) { setFileData(d); setFileLoading(false); } })
-      .catch(() => { if (mounted) setFileLoading(false); });
+      .catch((e) => { if (mounted) { setFileLoading(false); setLoadError(errText(e)); } });
     fetch(metaOnly ? { metaOnly: true } : undefined);
     if (metaOnly) {
       // Specialized viewers (sqlite/archive/pdf/image) render content
@@ -1957,10 +2170,13 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
     }
     const id = setInterval(() => {
       if (!mounted || editingRef.current) return;
-      getCodeFile(sessionId, path).then(d => { if (mounted && !editingRef.current) setFileData(d); }).catch(() => {});
+      getCodeFile(sessionId, path).then(
+        d => { if (mounted && !editingRef.current) { setFileData(d); setLoadError(null); setStale(false); } },
+        () => { if (mounted) setStale(true); },
+      );
     }, POLL_MS);
     return () => { mounted = false; clearInterval(id); };
-  }, [sessionId, path]);
+  }, [sessionId, path, reloadKey]);
 
   useEffect(() => {
     let mounted = true;
@@ -2016,10 +2232,10 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
   const onDownload = async () => {
     const { downloadMax } = await loadTransferLimits();
     if (fileData?.size != null && fileData.size > downloadMax) {
-      alert(`File is too large to download (${(fileData.size / 1024 / 1024).toFixed(1)} MB). Limit is ${toMB(downloadMax)} MB.`);
+      showToast(`File is too large to download (${(fileData.size / 1024 / 1024).toFixed(1)} MB). Limit is ${toMB(downloadMax)} MB.`, "error");
       return;
     }
-    try { await downloadFile(sessionId, path); } catch (e) { alert(String(e)); }
+    try { await downloadFile(sessionId, path); } catch (e) { showToast(errText(e), "error"); }
   };
 
   const beginEdit = () => {
@@ -2049,7 +2265,7 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
       if (e instanceof FileWriteConflictError) {
         setConflict({ currentMtime: e.current_mtime });
       } else {
-        alert(String(e));
+        showToast(errText(e), "error");
       }
     } finally {
       setSaving(false);
@@ -2158,18 +2374,21 @@ export function FileViewerPane({ sessionId, path, viewMode: initViewMode = "full
             columnMode={columnMode}
           />
         </>
-      ) : (
+      ) : (<>
+        {stale && fileData && <StaleBanner />}
         <ViewerContent
           sessionId={sessionId}
           entry={entry}
           fileData={displayedFileData}
+          loadError={loadError}
+          onRetry={() => setReloadKey((k) => k + 1)}
           fileLoading={fileLoading}
           scrollToFirst={false}
           viewMode={viewMode}
           mdPreview={mdPreview}
           noDiff={noDiff}
         />
-      )}
+      </>)}
       {conflict && (
         <div
           onClick={() => setConflict(null)}
@@ -2627,6 +2846,8 @@ export function CodePane({
   const [pendingCreate, setPendingCreate] = useState<CreateTarget | null>(null);
   const [fileData, setFileData] = useState<FileData | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [pollFailing, setPollFailing] = useState(false); // changed-files poll can't reach the server
   const [autoFollow, setAutoFollow] = useState(true);
   const [scrollToFirst, setScrollToFirst] = useState(false);
   const [viewMode, setViewMode] = useState<"full" | "diff" | "split">("full");
@@ -2686,7 +2907,7 @@ export function CodePane({
         const compress = forceCompress || info.total_size > DOWNLOAD_COMPRESS_MB * 1024 * 1024;
         await downloadDirZip(sessionId, path, [], compress);
       }
-    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
     finally { setDlLoading(false); }
   }, [sessionId]);
   const handleDownloadCwd = useCallback(() => downloadAsZip("", true, false), [downloadAsZip]);
@@ -2701,14 +2922,9 @@ export function CodePane({
     getSession(sessionId).then(m => { if (live) setSessionCwd(m.cwd || ""); }).catch(() => {});
     return () => { live = false; };
   }, [sessionId]);
-  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
-  const copiedTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
   const copyPath = useCallback((text: string) => {
     copyText(text);
-    setCopiedMsg(text);
-    window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(() => setCopiedMsg(null), 1800);
+    showToast(`Copied: ${text}`, "success");
   }, []);
   // Rename / move / delete / git-history modals
   const [renameTarget, setRenameTarget] = useState<{ entry: FileEntry; value: string } | null>(null);
@@ -2773,17 +2989,18 @@ export function CodePane({
     if (isImage(entry.name) || isMedia(entry.name) || entry.is_sqlite || isColumnarFile(entry.name) || isPdfFile(entry.name) || isOfficeFile(entry.name) || entry.is_archive) {
       setFileData(null); setSelectedEntry(entry); setScrollToFirst(false); return;
     }
-    setFileLoading(true); setScrollToFirst(scroll);
+    setFileLoading(true); setScrollToFirst(scroll); setLoadErr(null);
     try {
       const data = await getCodeFile(sessionId, entry.path);
       setFileData(data); setSelectedEntry(entry);
-    } catch {
-      setFileData(null); setSelectedEntry(entry);
+    } catch (e) {
+      setFileData(null); setSelectedEntry(entry); setLoadErr(errText(e));
     } finally { setFileLoading(false); }
   }, [sessionId]);
 
   const handleSelect = useCallback((entry: FileEntry) => {
     setLastClicked(entry.path); setLastClickedIsDir(entry.type === "dir");
+    if (entry.type === "file") rememberRecentFile(sessionId, entry.path);
     if (treeOnly && onFileSelect) {
       selectedRef.current = entry.path;
       onFileSelect(entry.path, "full");
@@ -2792,7 +3009,27 @@ export function CodePane({
       setSelectedFromChanges(false);
       loadFile(entry, false);
     }
-  }, [treeOnly, onFileSelect, loadFile]);
+  }, [sessionId, treeOnly, onFileSelect, loadFile]);
+
+  // Quick open (Ctrl/Cmd+P) — only for the visible pane (other sessions'
+  // panes stay mounted but hidden) and not while typing in a terminal etc.
+  const [showQuickOpen, setShowQuickOpen] = useState(false);
+  const paneRootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Cmd on macOS (Ctrl+P there is "cursor up" in text fields), Ctrl elsewhere.
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      if (!mod || e.shiftKey || e.altKey || (e.key !== "p" && e.key !== "P")) return;
+      const root = paneRootRef.current;
+      if (!root || root.getClientRects().length === 0) return; // hidden pane
+      const t = e.target as HTMLElement | null;
+      if (t && !root.contains(t) && t !== document.body && t.closest?.(".xterm, [role='dialog']")) return;
+      e.preventDefault();
+      setShowQuickOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const loadFileRef = useRef(loadFile);
   loadFileRef.current = loadFile;
@@ -2800,12 +3037,8 @@ export function CodePane({
   const prevSelPathRef = useRef<string | null>(null);
   useEffect(() => {
     if (treeOnly || !openPath?.path) return;
-    const name = openPath.path.split("/").pop() ?? openPath.path;
-    const isSqlite = isSqliteFile(name);
-    const isPdf = isPdfFile(name);
-    const isArchive = isArchiveFile(name);
-    const isColumnar = isColumnarFile(name);
-    const entry: FileEntry = { name, path: openPath.path, type: "file", size: null, is_text: !isSqlite && !isColumnar && !isPdf && !isArchive, is_skipped: false, is_sqlite: isSqlite, is_archive: isArchive };
+    const entry = fileEntryForPath(openPath.path);
+    const name = entry.name;
     setAutoFollow(false);
     if (openPath.viewMode) setViewMode(openPath.viewMode);
     setMdPreview(isMdFile(name));
@@ -2817,8 +3050,11 @@ export function CodePane({
     let mounted = true;
     const poll = async () => {
       try {
-        const resp = await getCodeChangedFiles(sessionId, viewWtPath);
+        let resp;
+        try { resp = await getCodeChangedFiles(sessionId, viewWtPath); }
+        catch (e) { if (mounted) setPollFailing(true); throw e; }
         if (!mounted) return;
+        setPollFailing(false);
         const files = resp.files;
         setChangedFiles(files);
         setChangedWarnings(resp.warnings ?? []);
@@ -2953,6 +3189,107 @@ export function CodePane({
     finally { setToolBusy(false); setUploadCount(0); }
   }, [sessionId, uploadDir, bumpFilesRefresh]);
 
+  // Drag files/folders from the OS onto the tree: a folder row uploads into
+  // that folder, a file row into its folder, empty space into the root.
+  const [dropDir, setDropDir] = useState<string | null>(null); // null = not dragging
+  const dropRowRef = useRef<HTMLElement | null>(null);
+  const setDropRow = (row: HTMLElement | null) => {
+    if (dropRowRef.current === row) return;
+    if (dropRowRef.current) dropRowRef.current.style.outline = "";
+    dropRowRef.current = row;
+    if (row) { row.style.outline = "1px dashed var(--accent-blue)"; row.style.outlineOffset = "-1px"; }
+  };
+  const isFileDrag = (e: React.DragEvent) => !readOnly && Array.from(e.dataTransfer.types).includes("Files");
+  const onTreeDragOver = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    const t = dropTargetDir(e.target);
+    setDropRow(t.row);
+    setDropDir(t.dir);
+  };
+  const onTreeDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDropRow(null); setDropDir(null);
+  };
+  const onTreeDrop = async (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    const { dir } = dropTargetDir(e.target);
+    setDropRow(null); setDropDir(null);
+    let picked: { files: File[]; relpaths: string[] };
+    try { picked = await collectDroppedFiles(e.dataTransfer); }
+    catch (err) { showToast(`Could not read dropped files: ${errText(err)}`, "error"); return; }
+    if (picked.files.length === 0) return;
+    const where = dir ? dir + "/" : "(root)";
+    setUploadCount(picked.files.length);
+    showToast(`Uploading ${picked.files.length} file${picked.files.length > 1 ? "s" : ""} to ${where}…`, "info");
+    try {
+      await uploadFiles(sessionId, dir, picked.files, picked.relpaths);
+      bumpFilesRefresh();
+      showToast(`Uploaded ${picked.files.length} file${picked.files.length > 1 ? "s" : ""} to ${where}`, "success");
+    } catch (err) {
+      showToast(`Upload failed: ${errText(err)}`, "error");
+    } finally { setUploadCount(0); }
+  };
+
+  // Keyboard navigation in the tree (the tree box is focusable; clicking a
+  // row focuses it): ↑/↓ move, →/← expand/collapse (or go to parent), Enter
+  // opens, F2 renames, Delete removes. The "cursor" is the selected row.
+  const treeBoxRef = useRef<HTMLDivElement>(null);
+  const onTreeKeyDown = (e: React.KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || e.altKey) return;
+    const box = treeBoxRef.current;
+    if (!box) return;
+    const rows = Array.from(box.querySelectorAll<HTMLElement>("[data-fs-path]"));
+    if (rows.length === 0) return;
+    const i = rows.findIndex((r) => r.dataset.fsPath === lastClicked);
+    const row = i >= 0 ? rows[i] : null;
+    const path = row?.dataset.fsPath ?? "";
+    const isDir = !!row?.dataset.fsDir;
+    const isOpen = row?.dataset.fsOpen === "1";
+    const focusRow = (r: HTMLElement | undefined) => {
+      if (!r) return;
+      setLastClicked(r.dataset.fsPath ?? null);
+      setLastClickedIsDir(!!r.dataset.fsDir);
+      r.scrollIntoView({ block: "nearest" });
+    };
+    const entry = (): FileEntry => isDir ? { ...fileEntryForPath(path), type: "dir", is_text: false } : fileEntryForPath(path);
+    const mod = e.ctrlKey || e.metaKey;
+    let handled = true;
+    switch (e.key) {
+      case "ArrowDown": focusRow(rows[i < 0 ? 0 : Math.min(rows.length - 1, i + 1)]); break;
+      case "ArrowUp": focusRow(rows[i < 0 ? 0 : Math.max(0, i - 1)]); break;
+      case "Home": focusRow(rows[0]); break;
+      case "End": focusRow(rows[rows.length - 1]); break;
+      case "ArrowRight":
+        if (row && isDir && !isOpen) row.click();
+        else if (row && isDir) focusRow(rows[i + 1]);
+        break;
+      case "ArrowLeft":
+        if (row && isDir && isOpen) row.click();
+        else if (row) {
+          const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+          focusRow(rows.find((r) => r.dataset.fsPath === parent && r.dataset.fsDir));
+        }
+        break;
+      case "Enter": case " ":
+        if (row) row.click(); else handled = false;
+        break;
+      case "F2":
+        if (row && !readOnly) setRenameTarget({ entry: entry(), value: path.split("/").pop() ?? path });
+        else handled = false;
+        break;
+      case "Delete": case "Backspace":
+        if (row && !readOnly && (e.key === "Delete" || mod)) setDeleteTarget({ entry: entry(), recursive: isDir });
+        else handled = false;
+        break;
+      default: handled = false;
+    }
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  };
+
   const handleRenameCommit = useCallback(async () => {
     if (!renameTarget) return;
     const v = renameTarget.value.trim();
@@ -3054,7 +3391,7 @@ export function CodePane({
     { key: "newFile",   group: 1, label: "New file (in the selected folder)", icon: <IconFilePlus size={I} />, active: pendingCreate?.kind === "file", onClick: () => startCreateFromSelection("file") },
     { key: "newFolder", group: 1, label: "New folder (in the selected folder)", icon: <IconFolderPlus size={I} />, active: pendingCreate?.kind === "dir", onClick: () => startCreateFromSelection("dir") },
     // The upload target tracks the tree selection live (effect above): just toggle the form.
-    { key: "upload",    group: 1, label: "Upload files/folder", icon: <IconUpload size={I} />, active: toolForm === "upload", onClick: () => setToolForm(toolForm === "upload" ? null : "upload") },
+    { key: "upload",    group: 1, label: "Upload files/folder (or drag them onto the tree)", icon: <IconUpload size={I} />, active: toolForm === "upload", onClick: () => setToolForm(toolForm === "upload" ? null : "upload") },
     { key: "downloadCwd", group: 1, label: dlLoading ? "Preparing zip…" : "Download the session directory as zip", icon: <IconDownload size={I} style={{ opacity: dlLoading ? 0.5 : 1 }} />, active: false, onClick: dlLoading ? () => {} : handleDownloadCwd },
     { key: "showHidden", group: 2, label: showHidden ? "Hide dot-files" : "Show dot-files", icon: <span style={{ fontFamily: "monospace", fontSize: 11, fontWeight: 600 }}>.*</span>, active: showHidden, onClick: () => setShowHidden(!showHidden) },
   ].filter(it => !readOnly || !["newFile", "newFolder", "upload"].includes(it.key)),
@@ -3067,7 +3404,15 @@ export function CodePane({
 
 
   return (
-    <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", background: "var(--bg-base)" }}>
+    <div ref={paneRootRef} style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden", background: "var(--bg-base)" }}>
+      {showQuickOpen && (
+        <QuickOpen
+          sessionId={sessionId}
+          showHidden={showHidden}
+          onPick={(p) => handleSelect(fileEntryForPath(p))}
+          onClose={() => setShowQuickOpen(false)}
+        />
+      )}
 
       {/* ── Left panel (tree) ── */}
       {!hideLeftPanel && (
@@ -3088,6 +3433,13 @@ export function CodePane({
               onClick={() => setShowMediaView(true)}
               style={toolbarIconBtn(showMediaView)}
             ><IconEye size={15} /></button>
+            {!remoteView && (
+              <button
+                title="Go to file — fuzzy-find by name (Ctrl/Cmd+P)"
+                onClick={() => setShowQuickOpen(true)}
+                style={toolbarIconBtn(showQuickOpen)}
+              ><IconGoToFile size={15} /></button>
+            )}
             {!remoteView && (
               <div style={{ marginLeft: "auto", flexShrink: 0 }}>
                 <GitMenu
@@ -3172,6 +3524,7 @@ export function CodePane({
                     </button>
                     <button onClick={() => setToolForm(null)} style={ghostBtn}>✕</button>
                   </div>
+                  <div style={{ fontSize: 10, color: "var(--text-faint)" }}>也可以直接把文件/文件夹拖到下方文件树的目标文件夹上</div>
                 </div>
               )}
               {toolForm === "historySearch" && (
@@ -3193,7 +3546,27 @@ export function CodePane({
           )}
 
           {/* File tree / search results (fills remaining space) */}
-          <div style={{ overflowY: "auto", flex: 1, paddingTop: 4 }}>
+          <div
+            ref={treeBoxRef}
+            tabIndex={0}
+            onKeyDown={onTreeKeyDown}
+            onDragOver={onTreeDragOver}
+            onDragLeave={onTreeDragLeave}
+            onDrop={(e) => void onTreeDrop(e)}
+            style={{
+              overflowY: "auto", flex: 1, paddingTop: 4, position: "relative",
+              outline: dropDir === "" ? "1px dashed var(--accent-blue)" : "none", outlineOffset: -2,
+              background: dropDir !== null ? "rgba(37,99,235,0.06)" : undefined,
+            }}
+          >
+            {dropDir !== null && (
+              <div style={{ position: "sticky", top: 0, zIndex: 2, margin: "0 6px 4px", padding: "3px 8px", fontSize: 11, borderRadius: 3, background: "var(--accent-blue)", color: "#fff", pointerEvents: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                Drop to upload to {dropDir ? dropDir + "/" : "(root)"}
+              </div>
+            )}
+            {uploadCount > 0 && toolForm !== "upload" && (
+              <div style={{ margin: "0 6px 4px", fontSize: 11, color: "var(--text-faint)" }}>Uploading {uploadCount} file{uploadCount > 1 ? "s" : ""}…</div>
+            )}
             {toolForm === "search" && searchQuery.trim() ? (
               searchLoading ? (
                 <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-faint)" }}>Searching…</div>
@@ -3202,6 +3575,8 @@ export function CodePane({
               ) : (
                 searchResults?.map((e) => (
                   <div key={e.path}
+                    data-fs-path={e.path}
+                    data-fs-dir={e.type === "dir" ? "1" : undefined}
                     onClick={() => handleSelect(e)}
                     onContextMenu={(ev) => onEntryContextMenu(ev, e)}
                     style={{ padding: "3px 10px", fontSize: 12, cursor: "pointer", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: 5, borderBottom: "1px solid var(--bg-deep)" }}
@@ -3318,10 +3693,13 @@ export function CodePane({
               <span style={{ color: "var(--text-faint)" }}>Select a file</span>
             </div>
           )}
+          {pollFailing && fileData && <StaleBanner />}
           <ViewerContent
             sessionId={sessionId}
             entry={selectedEntry}
             fileData={fileData}
+            loadError={loadErr}
+            onRetry={selectedEntry ? () => void loadFile(selectedEntry, false) : undefined}
             fileLoading={fileLoading}
             scrollToFirst={scrollToFirst}
             viewMode={viewMode}
@@ -3384,14 +3762,6 @@ export function CodePane({
         </div>
       )}
 
-      {copiedMsg && (
-        <div style={{
-          position: "fixed", bottom: 18, left: "50%", transform: "translateX(-50%)", zIndex: 9500,
-          background: "rgba(46,160,67,0.95)", color: "#fff", fontSize: 11, padding: "5px 10px", borderRadius: 4,
-          boxShadow: "0 2px 8px rgba(0,0,0,0.4)", maxWidth: "80vw", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-          pointerEvents: "none",
-        }}>Copied: <span style={{ fontFamily: "monospace" }}>{copiedMsg}</span></div>
-      )}
 
       {/* ── Rename modal ── */}
       {renameTarget && (

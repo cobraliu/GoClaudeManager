@@ -45,4 +45,5 @@ export {
   PiClockCounterClockwise as IconHistory,
   PiGitBranch as IconGitBranch,
   PiGitFork as IconGitFork,
+  PiFileMagnifyingGlass as IconGoToFile,
 } from "react-icons/pi";

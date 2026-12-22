@@ -860,6 +860,11 @@ export function searchFiles(
   return request(`/api/sessions/${sessionId}/fs/search?${params.toString()}`);
 }
 
+/** Every file path in the session (relative, capped) — for quick open. */
+export function listAllFiles(sessionId: string, hidden?: boolean): Promise<{ paths: string[]; truncated: boolean }> {
+  return request(`/api/sessions/${sessionId}/fs/all-files${hidden ? "?hidden=true" : ""}`);
+}
+
 export function listFiles(
   sessionId: string,
   path?: string,

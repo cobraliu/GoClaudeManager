@@ -17,6 +17,7 @@ import { ConfigValidationBanner } from "./ConfigValidationBanner";
 import { CodeMirrorEditor } from "./CodeMirrorEditor";
 import { detectFormat, convert, extFor, type ConfigFormat } from "../lib/configConvert";
 import { useFsWatch, type FsChange } from "../lib/useFsWatch";
+import { showToast, errText } from "./toast";
 import {
   listFiles,
   searchFiles,
@@ -2124,12 +2125,12 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
   const handleDownload = useCallback(async () => {
     if (!openFile) return;
     if (openFile.size !== undefined && openFile.size > DL_MAX_BYTES) {
-      alert(`File is too large to download (${(openFile.size / 1024 / 1024).toFixed(1)} MB). Limit is ${DL_MAX_MB} MB.`);
+      showToast(`File is too large to download (${(openFile.size / 1024 / 1024).toFixed(1)} MB). Limit is ${DL_MAX_MB} MB.`, "error");
       return;
     }
     try {
       await downloadFile(sessionId, openFile.path);
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
   }, [openFile, sessionId, DL_MAX_BYTES]);
 
   const handleCreateDir = useCallback(async () => {
@@ -2142,13 +2143,13 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setNewDirParent("");
       setNewDirName("");
       await loadDir(newDirParent || "");
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
   }, [sessionId, newDirParent, newDirName, loadDir]);
 
   const handleUpload = useCallback(async () => {
     if (!uploadPending) return;
     if (uploadPending.size > UP_MAX_BYTES) {
-      alert(`File is too large to upload (${(uploadPending.size / 1024 / 1024).toFixed(1)} MB). Limit is ${UP_MAX_MB} MB.`);
+      showToast(`File is too large to upload (${(uploadPending.size / 1024 / 1024).toFixed(1)} MB). Limit is ${UP_MAX_MB} MB.`, "error");
       return;
     }
     setUploading(true);
@@ -2158,7 +2159,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setUploadPending(null);
       setUploadDir("");
       await loadDir(uploadDir || "");
-    } catch (e) { alert(String(e)); } finally { setUploading(false); }
+    } catch (e) { showToast(errText(e), "error"); } finally { setUploading(false); }
   }, [sessionId, uploadDir, uploadPending, loadDir, UP_MAX_BYTES]);
 
   const handleRenameStart = useCallback((entry: FileEntry) => {
@@ -2183,7 +2184,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setRenamingEntry(null);
       setRenameValue("");
       await loadDir(parentDir);
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
   }, [sessionId, renamingEntry, renameValue, handleRenameCancel, loadDir]);
 
   const DOWNLOAD_COMPRESS_MB = 16; // above this: zip with compression; below: direct/store
@@ -2204,14 +2205,14 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
           const compress = info.total_size > DOWNLOAD_COMPRESS_MB * 1024 * 1024;
           await downloadDirZip(sessionId, entry.path, [], compress);
         }
-      } catch (e) { alert(String(e)); }
+      } catch (e) { showToast(errText(e), "error"); }
       finally { setDlLoading(false); }
       return;
     }
     // File
     const sizeMB = entry.size != null ? entry.size / 1024 / 1024 : null;
     if (sizeMB != null && sizeMB > DL_MAX_MB) {
-      alert(`File too large to download (${sizeMB.toFixed(1)}MB). Limit is ${DL_MAX_MB}MB.`);
+      showToast(`File too large to download (${sizeMB.toFixed(1)}MB). Limit is ${DL_MAX_MB}MB.`, "error");
       return;
     }
     // Large files (>16MB): zip-compress before downloading
@@ -2219,12 +2220,12 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       if (!confirm(`File is ${sizeMB.toFixed(1)}MB. It will be downloaded as a zip. Continue?`)) return;
       try {
         await downloadDirZip(sessionId, entry.path, [], true);
-      } catch (e) { alert(String(e)); }
+      } catch (e) { showToast(errText(e), "error"); }
       return;
     }
     try {
       await downloadFile(sessionId, entry.path);
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
   }, [sessionId, DL_MAX_MB, DL_MAX_BYTES]);
 
   // Download entire cwd (for session card button wired via parent)
@@ -2237,7 +2238,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       } else {
         await downloadDirZip(sessionId, "", []);
       }
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
     finally { setDlLoading(false); }
   }, [sessionId, DL_MAX_BYTES]);
 
@@ -2261,7 +2262,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       // Reload both source parent and destination
       const dirs = new Set([srcParent, moveDestDir]);
       await Promise.all([...dirs].map((d) => loadDir(d)));
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
   }, [sessionId, movingEntry, moveDestDir, loadDir]);
 
   const handleListArchive = useCallback((entry: FileEntry) => {
@@ -2281,7 +2282,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setOpenFile(null);
       setArchiveViewPath(null);
       setFileError(null);
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
     finally { setHistoryLoading(false); }
   }, [sessionId]);
 
@@ -2297,7 +2298,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setArchiveViewPath(null);
       setFileError(null);
       setHistorySearchOpen(false);
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
     finally { setHistoryLoading(false); }
   }, [sessionId, historySearchPath]);
 
@@ -2309,7 +2310,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
         getFileGitDiff(sessionId, filePath, commitHash),
       ]);
       setHistoryContent({ commit: commitHash, full: showRes.content, diff: diffRes.diff });
-    } catch (e) { alert(String(e)); }
+    } catch (e) { showToast(errText(e), "error"); }
     finally { setHistoryLoading(false); }
   }, [sessionId]);
 
@@ -2320,8 +2321,8 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
         ? entry.path.split("/").slice(0, -1).join("/")
         : "";
       await loadDir(parentDir);
-      alert(`Extracted to: ${res.output_dir}`);
-    } catch (e) { alert(String(e)); }
+      showToast(`Extracted to: ${res.output_dir}`, "success");
+    } catch (e) { showToast(errText(e), "error"); }
   }, [sessionId, loadDir]);
 
   const toggleDir = useCallback(
@@ -2420,7 +2421,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       await writeFile(sessionId, openFile.path, openFile.content);
       setOpenFile((f) => (f ? { ...f, savedContent: f.content } : f));
     } catch (e) {
-      alert(String(e));
+      showToast(errText(e), "error");
     } finally {
       setSaving(false);
     }
@@ -2452,7 +2453,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
       setFileError(null);
       setTimeout(() => textareaRef.current?.focus(), 50);
     } catch (e) {
-      alert(String(e));
+      showToast(errText(e), "error");
     }
   }, [sessionId, newFileName, newFileParent, creatingFile, loadDir]);
 
@@ -2623,7 +2624,7 @@ export function FileEditorModal({ sessionId, sessionCwd, onClose }: Props) {
                   const text = previewContent ?? openFile.content;
                   const bytes = new Blob([text]).size;
                   if (bytes > 500 * 1024) {
-                    alert(`File is too large to copy (${(bytes / 1024).toFixed(0)} KB). Limit is 500 KB.`);
+                    showToast(`File is too large to copy (${(bytes / 1024).toFixed(0)} KB). Limit is 500 KB.`, "error");
                     return;
                   }
                   copyText(text);

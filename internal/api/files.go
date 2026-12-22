@@ -68,6 +68,7 @@ func registerFilesRoutes(r chi.Router, d Deps) {
 	r.Get("/{id}/fs/list", func(w http.ResponseWriter, req *http.Request) { fsList(d, w, req) })
 	r.Post("/{id}/fs/dirstat", func(w http.ResponseWriter, req *http.Request) { fsDirStat(d, w, req) })
 	r.Get("/{id}/fs/search", func(w http.ResponseWriter, req *http.Request) { fsSearch(d, w, req) })
+	r.Get("/{id}/fs/all-files", func(w http.ResponseWriter, req *http.Request) { fsAllFiles(d, w, req) })
 	r.Get("/{id}/fs/read", func(w http.ResponseWriter, req *http.Request) { fsRead(d, w, req) })
 	r.Get("/{id}/fs/raw", func(w http.ResponseWriter, req *http.Request) { fsRaw(d, w, req) })
 	r.Get("/{id}/fs/stat", func(w http.ResponseWriter, req *http.Request) { fsStat(d, w, req) })
@@ -231,6 +232,28 @@ func fsSearch(d Deps, w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"entries": nonNilSlice(results),
 		"path":    "",
+	})
+}
+
+// ── GET /{id}/fs/all-files ───────────────────────────────────────────────────
+
+// quickOpenMaxFiles caps the quick-open file list (paths only, ~2-4 MB JSON).
+const quickOpenMaxFiles = 50000
+
+func fsAllFiles(d Deps, w http.ResponseWriter, r *http.Request) {
+	s := resolveOwned(d, w, r)
+	if s == nil {
+		return
+	}
+	hidden := r.URL.Query().Get("hidden") == "true"
+	paths, truncated, err := fsutil.ListAllFiles(s.Cwd, d.Cfg.SkipDirs(), hidden, quickOpenMaxFiles)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "session directory not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"paths":     nonNilSlice(paths),
+		"truncated": truncated,
 	})
 }
 

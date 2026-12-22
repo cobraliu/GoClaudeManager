@@ -10,6 +10,15 @@ import { copyText } from "./FileEditorModal";
 // its subdirs + media files (newest first) so you can browse to the file.
 
 const LAST_KEY = "mediaview.lastPath";
+const RECENT_KEY = "mediaview.recentDirs";
+const PINS_KEY = "mediaview.pins";
+
+function loadList(key: string): string[] {
+  try { const v = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+}
+function saveList(key: string, list: string[]) {
+  try { localStorage.setItem(key, JSON.stringify(list)); } catch { /* ignore */ }
+}
 
 function parentOf(p: string): string {
   const t = p.replace(/\/+$/, "");
@@ -26,6 +35,21 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
   const [actualSize, setActualSize] = useState(false);
   const [narrow, setNarrow] = useState(() => window.innerWidth < 760);
   const reqSeq = useRef(0);
+  // Folder list filter (type to narrow a big /tmp), recent + pinned folders.
+  const [filter, setFilter] = useState("");
+  const [recentDirs, setRecentDirs] = useState<string[]>(() => loadList(RECENT_KEY));
+  const [pins, setPins] = useState<string[]>(() => loadList(PINS_KEY));
+  const [placesOpen, setPlacesOpen] = useState(false);
+  const rememberDir = (p: string) => setRecentDirs((prev) => {
+    const next = [p, ...prev.filter((x) => x !== p)].slice(0, 8);
+    saveList(RECENT_KEY, next);
+    return next;
+  });
+  const togglePin = (p: string) => setPins((prev) => {
+    const next = prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p];
+    saveList(PINS_KEY, next);
+    return next;
+  });
 
   useEffect(() => {
     const onResize = () => setNarrow(window.innerWidth < 760);
@@ -42,6 +66,7 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
       if (seq !== reqSeq.current) return;
       if (info.kind === "dir") {
         setDir(info);
+        rememberDir(info.path);
         setInput(info.path);
         localStorage.setItem(LAST_KEY, info.path);
         if (select !== undefined) setFile(info.entries?.find((e) => e.path === select) ?? null);
@@ -53,7 +78,10 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
         setInput(info.path);
         localStorage.setItem(LAST_KEY, info.path);
         const parent = await getMediaViewInfo(sessionId, parentOf(info.path)).catch(() => null);
-        if (seq === reqSeq.current && parent?.kind === "dir") setDir(parent);
+        if (seq === reqSeq.current && parent?.kind === "dir") {
+          setDir(parent);
+          rememberDir(parent.path);
+        }
       }
     } catch (e) {
       if (seq === reqSeq.current) setError(e instanceof Error ? e.message : String(e));
@@ -64,7 +92,13 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
 
   useEffect(() => { void loadDir(input); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const media = useMemo(() => (dir?.entries ?? []).filter((e) => e.kind !== "dir"), [dir]);
+  useEffect(() => { setFilter(""); }, [dir?.path]); // new folder → clear the filter
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const all = dir?.entries ?? [];
+    return q ? all.filter((e) => e.name.toLowerCase().includes(q)) : all;
+  }, [dir, filter]);
+  const media = useMemo(() => shown.filter((e) => e.kind !== "dir"), [shown]);
   const idx = file ? media.findIndex((e) => e.path === file.path) : -1;
   const step = useCallback((d: number) => {
     if (!media.length) return;
@@ -84,7 +118,11 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { onClose(); return; }
+      if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        if (placesOpen) setPlacesOpen(false); else onClose();
+        return;
+      }
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); step(1); }
@@ -92,7 +130,7 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, step]);
+  }, [onClose, step, placesOpen]);
 
   // Copy feedback: which button just copied ("path" | "content" | "error").
   const [copied, setCopied] = useState<string | null>(null);
@@ -123,12 +161,23 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
       {dir && (
         <>
           <div style={{ padding: "4px 10px", color: "var(--text-faint)", fontSize: 11, borderBottom: "1px solid var(--bg-hover)", position: "sticky", top: 0, background: "var(--bg-modal)" }}>
-            {media.length} files{dir.skipped ? ` · ${dir.skipped} binary/other hidden` : ""}{dir.truncated ? " · truncated" : ""}
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && filter) { e.preventDefault(); e.stopPropagation(); setFilter(""); }
+                else if (e.key === "Enter" && shown[0]) { e.preventDefault(); pick(shown[0]); }
+              }}
+              placeholder="Filter this folder…"
+              spellCheck={false}
+              style={{ width: "100%", boxSizing: "border-box", fontSize: 11, padding: "2px 6px", marginBottom: 3, background: "var(--bg-base)", color: "var(--text-primary)", border: "1px solid var(--border)", borderRadius: 3, outline: "none" }}
+            />
+            {filter ? `${shown.length} of ${dir.entries?.length ?? 0} match` : `${media.length} files`}{dir.skipped ? ` · ${dir.skipped} binary/other hidden` : ""}{dir.truncated ? " · truncated" : ""}
           </div>
           {dir.path !== "/" && (
             <Row icon="↰" name=".." sub="parent folder" active={false} onClick={() => { setFile(null); void loadDir(parentOf(dir.path)); }} />
           )}
-          {dir.entries?.map((e) => (
+          {shown.map((e) => (
             <Row
               key={e.path}
               icon={e.kind === "dir" ? "📁" : e.kind === "image" ? "🖼" : e.kind === "video" ? "🎬" : "📄"}
@@ -139,6 +188,7 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
               onClick={() => pick(e)}
             />
           ))}
+          {filter && shown.length === 0 && <div style={{ padding: 12, color: "var(--text-faint)" }}>Nothing matches “{filter}”.</div>}
           {dir.entries?.length === 0 && <div style={{ padding: 12, color: "var(--text-faint)" }}>No images, videos, text files or folders here.</div>}
         </>
       )}
@@ -210,6 +260,28 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
             style={{ flex: 1, minWidth: 0, fontSize: 12, fontFamily: "monospace", padding: "4px 8px", background: "var(--bg-base)", color: "var(--text-primary)", border: "1px solid var(--border)", borderRadius: 4 }}
           />
           <button type="submit" style={btn} disabled={loading}>{loading ? "…" : "Open"}</button>
+          <div style={{ position: "relative", flexShrink: 0 }}>
+            <button type="button" style={btn} title="Pinned & recent folders" onClick={() => setPlacesOpen((v) => !v)}>★ ▾</button>
+            {placesOpen && (
+              <>
+                <div onClick={() => setPlacesOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 1 }} />
+                <div style={{ position: "absolute", right: 0, top: "calc(100% + 4px)", zIndex: 2, minWidth: 260, maxWidth: "70vw", background: "var(--bg-modal)", border: "1px solid var(--border)", borderRadius: 6, boxShadow: "0 8px 24px rgba(0,0,0,0.4)", padding: "4px 0", fontSize: 12 }}>
+                  {dir && (
+                    <PlaceItem label={pins.includes(dir.path) ? `☆ Unpin ${dir.path}` : `★ Pin ${dir.path}`} onClick={() => togglePin(dir.path)} />
+                  )}
+                  <div style={placesHead}>Pinned</div>
+                  {pins.length === 0 && <div style={{ padding: "2px 12px", color: "var(--text-faint)", fontSize: 11 }}>Nothing pinned yet</div>}
+                  {pins.map((p) => (
+                    <PlaceItem key={"pin:" + p} label={p} mono onClick={() => { setPlacesOpen(false); setFile(null); void loadDir(p); }} onRemove={() => togglePin(p)} />
+                  ))}
+                  <div style={placesHead}>Recent</div>
+                  {recentDirs.filter((p) => !pins.includes(p)).map((p) => (
+                    <PlaceItem key={"rec:" + p} label={p} mono onClick={() => { setPlacesOpen(false); setFile(null); void loadDir(p); }} />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <button type="button" style={btn} title="Reload folder" onClick={() => dir && void loadDir(dir.path, file?.path)}>↻</button>
           <button type="button" onClick={onClose} title="Close (Esc)" style={{ background: "none", border: "none", color: "var(--text-muted)", fontSize: 16, cursor: "pointer", padding: "0 4px" }}>✕</button>
         </form>
@@ -221,6 +293,26 @@ export function MediaViewModal({ sessionId, initialPath, onClose }: { sessionId:
       </div>
     </div>,
     document.body,
+  );
+}
+
+const placesHead: React.CSSProperties = { padding: "6px 12px 2px", fontSize: 10, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.05em" };
+
+function PlaceItem({ label, mono, onClick, onRemove }: { label: string; mono?: boolean; onClick: () => void; onRemove?: () => void }) {
+  return (
+    <div
+      onClick={onClick}
+      title={label}
+      style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 12px", cursor: "pointer", color: "var(--text-primary)" }}
+      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+    >
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: mono ? "monospace" : undefined }}>{label}</span>
+      {onRemove && (
+        <button type="button" title="Unpin" onClick={(e) => { e.stopPropagation(); onRemove(); }}
+          style={{ background: "none", border: "none", color: "var(--text-faint)", cursor: "pointer", fontSize: 11, padding: 0 }}>✕</button>
+      )}
+    </div>
   );
 }
 
