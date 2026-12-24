@@ -2893,3 +2893,20 @@ export function mediaViewUrl(sessionId: string, path: string, download = false):
   const token = localStorage.getItem("token") || "";
   return apiPath(`/api/sessions/${sessionId}/media-view/raw?path=${encodeURIComponent(path)}&token=${encodeURIComponent(token)}${download ? "&download=1" : ""}`);
 }
+
+// Per-user Schedule Command presets (常用 schedule), stored server-side.
+export interface SchedulePreset {
+  label: string;
+  command: string;
+  delay_seconds: number;
+  /** 0 = one-shot; > 0 = repeat every N seconds after each fire. */
+  loop_seconds: number;
+}
+
+export function getSchedulePresets(): Promise<SchedulePreset[]> {
+  return request("/api/auth/me/schedule-presets");
+}
+
+export function putSchedulePresets(p: SchedulePreset[]): Promise<SchedulePreset[]> {
+  return request("/api/auth/me/schedule-presets", { method: "PUT", body: JSON.stringify(p) });
+}

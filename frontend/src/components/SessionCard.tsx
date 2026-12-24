@@ -4,6 +4,8 @@ import { TranscriptPicker } from "./TranscriptPicker";
 import { createTask, cancelTask, updateTaskCommand, renameSession, updateSessionIdentity } from "../api/sessionApi";
 import { usePageVisible } from "../hooks/usePageVisible";
 import scheduleIcon from "../assets/schedule.svg";
+import { PresetChips, splitSeconds, addSchedulePreset, type SchedulePreset } from "./schedulePresets";
+import { showToast, errText } from "./toast";
 
 function _relTime(iso: string): string {
   const diff = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -129,6 +131,35 @@ function ScheduleForm({
   useEffect(() => { if (!loopValueTouched) setLoopValue(delayValue); }, [delayValue, loopValueTouched]);
   useEffect(() => { if (!loopUnitTouched) setLoopUnit(delayUnit); }, [delayUnit, loopUnitTouched]);
 
+
+  const applyPreset = (p: SchedulePreset) => {
+    setCommand(p.command);
+    const d = splitSeconds(p.delay_seconds);
+    setDelayValue(d.value); setDelayUnit(d.unit);
+    setLoopEnabled(p.loop_seconds > 0);
+    if (p.loop_seconds > 0) {
+      const l = splitSeconds(p.loop_seconds);
+      setLoopValue(l.value); setLoopUnit(l.unit);
+      setLoopValueTouched(true); setLoopUnitTouched(true);
+    }
+  };
+
+  const saveAsPreset = async () => {
+    const cmd = command.trim();
+    if (!cmd) return;
+    try {
+      await addSchedulePreset({
+        label: cmd.length > 16 ? cmd.slice(0, 16) + "…" : cmd,
+        command: cmd,
+        delay_seconds: _toSeconds(delayValue, delayUnit),
+        loop_seconds: loopEnabled ? _toSeconds(loopValue, loopUnit) : 0,
+      });
+      showToast("已存为常用 schedule（可在 User Config 中编辑）", "success");
+    } catch (e) {
+      showToast(errText(e), "error");
+    }
+  };
+
   const submit = async () => {
     if (!command.trim()) return;
     const delay_seconds = _toSeconds(delayValue, delayUnit);
@@ -188,6 +219,7 @@ function ScheduleForm({
           <div style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 600 }}>Schedule Command</div>
           <button onClick={onClose} style={{ background: "var(--text-faintest)", color: "var(--text-secondary)", fontSize: 11, padding: "2px 8px" }}>✕</button>
         </div>
+        <PresetChips onPick={applyPreset} />
         <textarea
           autoFocus
           placeholder="Command to send…  (Enter for newline, ⌘/Ctrl+Enter to schedule)"
@@ -251,6 +283,12 @@ function ScheduleForm({
           </div>
         )}
         <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
+          <button
+            disabled={!command.trim()}
+            onClick={saveAsPreset}
+            title="Save the current command + timing as a quick-pick preset (editable in User Config)"
+            style={{ background: "transparent", color: "var(--text-muted)", fontSize: 11, padding: "6px 4px" }}
+          >☆ 存为常用</button>
           <button
             disabled={loading || !command.trim()}
             onClick={submit}

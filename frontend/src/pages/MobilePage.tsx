@@ -144,6 +144,7 @@ import {
 import gitIcon from "../assets/git.svg";
 import terminalIcon from "../assets/terminal.svg";
 import scheduleIcon from "../assets/schedule.svg";
+import { PresetChips, splitSeconds, type SchedulePreset } from "../components/schedulePresets";
 import { ConfigFormatToggle } from "../components/ConfigFormatToggle";
 import { ConfigCheckButton } from "../components/ConfigCheckButton";
 import { ConfigValidationBanner } from "../components/ConfigValidationBanner";
@@ -2595,6 +2596,18 @@ function MobileSchedulePanel({
 
   const pendingTasks = tasks.filter(t => t.status === "pending");
 
+  const applyPreset = (p: SchedulePreset) => {
+    setPrompt(p.command);
+    const d = splitSeconds(p.delay_seconds);
+    setDelayValue(d.value); setDelayUnit(d.unit);
+    setLoopEnabled(p.loop_seconds > 0);
+    if (p.loop_seconds > 0) {
+      const l = splitSeconds(p.loop_seconds);
+      setLoopValue(l.value); setLoopUnit(l.unit);
+      setLoopValueTouched(true); setLoopUnitTouched(true);
+    }
+  };
+
   const submit = async () => {
     if (!prompt.trim()) return;
     const delay = _toSeconds(delayValue, delayUnit);
@@ -2632,6 +2645,7 @@ function MobileSchedulePanel({
         {/* New task form */}
         <div style={{ background: "var(--bg-surface)", border: "1px solid var(--border)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-secondary)" }}>New Scheduled Prompt</div>
+          <PresetChips onPick={applyPreset} big />
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}

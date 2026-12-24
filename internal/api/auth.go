@@ -12,6 +12,7 @@ import (
 	"google.golang.org/api/idtoken"
 
 	"github.com/loki/goclaudemanager/internal/auth"
+	"github.com/loki/goclaudemanager/internal/config"
 	"github.com/loki/goclaudemanager/internal/model"
 )
 
@@ -33,6 +34,15 @@ func authRouter(d Deps) http.Handler {
 	r.With(d.Auth.RequireUser).Get("/me", func(w http.ResponseWriter, r *http.Request) {
 		id := auth.FromContext(r.Context())
 		writeJSON(w, http.StatusOK, model.UserInfo{Username: id.Username, Role: id.Role, IsAdmin: id.IsAdmin})
+	})
+
+	// Per-user Schedule Command presets (quick picks in the schedule form).
+	r.With(d.Auth.RequireUser).Get("/me/schedule-presets", func(w http.ResponseWriter, r *http.Request) {
+		id := auth.FromContext(r.Context())
+		writeJSON(w, http.StatusOK, d.Cfg.SchedulePresets(id.Username))
+	})
+	r.With(d.Auth.RequireUser).Put("/me/schedule-presets", func(w http.ResponseWriter, r *http.Request) {
+		putSchedulePresets(d, w, r)
 	})
 
 	// Admin-only user management.
@@ -303,4 +313,44 @@ func issueLogin(d Deps, w http.ResponseWriter, user *model.User) {
 	writeJSON(w, http.StatusOK, model.LoginResponse{
 		Token: tok, Username: user.Username, Role: user.Role, IsAdmin: isAdmin,
 	})
+}
+
+// maxSchedulePresets caps the per-user preset list so the form stays usable.
+const maxSchedulePresets = 30
+
+func putSchedulePresets(d Deps, w http.ResponseWriter, r *http.Request) {
+	var body []config.SchedulePreset
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if len(body) > maxSchedulePresets {
+		writeErr(w, http.StatusBadRequest, "too many presets (max "+strconv.Itoa(maxSchedulePresets)+")")
+		return
+	}
+	clean := make([]config.SchedulePreset, 0, len(body))
+	for i, p := range body {
+		p.Label = strings.TrimSpace(p.Label)
+		p.Command = strings.TrimSpace(p.Command)
+		if p.Command == "" {
+			writeErr(w, http.StatusBadRequest, "preset "+strconv.Itoa(i+1)+": command is empty")
+			return
+		}
+		if p.DelaySeconds < 1 {
+			writeErr(w, http.StatusBadRequest, "preset "+strconv.Itoa(i+1)+": delay must be >= 1s")
+			return
+		}
+		if p.LoopSeconds < 0 {
+			p.LoopSeconds = 0
+		}
+		if p.Label == "" {
+			p.Label = p.Command
+		}
+		clean = append(clean, p)
+	}
+	id := auth.FromContext(r.Context())
+	if err := d.Cfg.SetSchedulePresets(id.Username, clean); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, clean)
 }

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -564,4 +565,54 @@ func (c *Config) DefaultAdmin() (string, string) {
 		}
 	}
 	return username, password
+}
+
+// ---- Per-user preferences ------------------------------------------------
+
+// SchedulePreset is a user-defined quick pick for the Schedule Command form:
+// send Command after DelaySeconds, then (if LoopSeconds > 0) every LoopSeconds.
+type SchedulePreset struct {
+	Label        string `json:"label"`
+	Command      string `json:"command"`
+	DelaySeconds int    `json:"delay_seconds"`
+	LoopSeconds  int    `json:"loop_seconds"`
+}
+
+// DefaultSchedulePresets are offered until a user saves their own list.
+var DefaultSchedulePresets = []SchedulePreset{
+	{Label: "每小时问进度", Command: "进度如何", DelaySeconds: 3600, LoopSeconds: 3600},
+	{Label: "每2小时继续", Command: "继续", DelaySeconds: 7200, LoopSeconds: 7200},
+}
+
+func schedulePresetsKey(username string) string {
+	return "user_prefs:" + username + ":schedule_presets"
+}
+
+// SchedulePresets returns the user's saved presets, or the defaults if the
+// user never saved any. An explicitly saved empty list stays empty.
+func (c *Config) SchedulePresets(username string) []SchedulePreset {
+	raw := c.get(schedulePresetsKey(username), "")
+	if raw == "" {
+		return slices.Clone(DefaultSchedulePresets)
+	}
+	var out []SchedulePreset
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return slices.Clone(DefaultSchedulePresets)
+	}
+	if out == nil {
+		out = []SchedulePreset{}
+	}
+	return out
+}
+
+// SetSchedulePresets persists the user's presets.
+func (c *Config) SetSchedulePresets(username string, p []SchedulePreset) error {
+	if p == nil {
+		p = []SchedulePreset{}
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return c.set(schedulePresetsKey(username), string(b))
 }

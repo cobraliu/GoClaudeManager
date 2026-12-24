@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { IconSun, IconMoon } from "./icons";
 import type { LayoutScheme } from "../hooks/useUserConfig";
+import { SchedulePresetsEditor } from "./schedulePresets";
 import {
   getConfig,
   getSystemFonts,
@@ -339,6 +340,16 @@ export function UserConfigModal({
             {fontMsg && (
               <div style={{ marginTop: 6, fontSize: 11, color: "var(--text-muted)" }}>{fontMsg}</div>
             )}
+          </section>
+
+          {/* Schedule presets (per user, server-side) */}
+          <section>
+            <div style={sectionTitleStyle}>常用 Schedule（Schedule Command 快捷项）</div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 10, lineHeight: 1.5 }}>
+              保存在你的账号下（跨浏览器 / 手机同步）。在 Schedule Command 弹窗顶部点选即可填好内容与时间，
+              确认后再点 Set。也可以在弹窗里用 “☆ 存为常用” 直接把当前设置加进来。
+            </div>
+            <SchedulePresetsEditor />
           </section>
 
           {/* Bash terminal lifecycle */}
