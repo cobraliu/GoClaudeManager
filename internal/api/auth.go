@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"google.golang.org/api/idtoken"
@@ -43,6 +45,23 @@ func authRouter(d Deps) http.Handler {
 	})
 	r.With(d.Auth.RequireUser).Put("/me/schedule-presets", func(w http.ResponseWriter, r *http.Request) {
 		putSchedulePresets(d, w, r)
+	})
+
+	// Per-user on-screen terminal helper keys (TUI / Terminal key bars).
+	r.With(d.Auth.RequireUser).Get("/me/term-keys", func(w http.ResponseWriter, r *http.Request) {
+		id := auth.FromContext(r.Context())
+		writeJSON(w, http.StatusOK, d.Cfg.TermKeysFor(id.Username))
+	})
+	r.With(d.Auth.RequireUser).Put("/me/term-keys", func(w http.ResponseWriter, r *http.Request) {
+		putTermKeys(d, w, r)
+	})
+	r.With(d.Auth.RequireUser).Delete("/me/term-keys", func(w http.ResponseWriter, r *http.Request) {
+		id := auth.FromContext(r.Context())
+		if err := d.Cfg.SetTermKeys(id.Username, nil); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, d.Cfg.TermKeysFor(id.Username))
 	})
 
 	// Admin-only user management.
@@ -353,4 +372,49 @@ func putSchedulePresets(d Deps, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, clean)
+}
+
+// putTermKeys validates and stores the user's helper-key layout. Ctrl entries
+// must be single letters A–Z (case-insensitive, de-duplicated); Sym entries are
+// short literal strings (1–4 runes, no control characters).
+func putTermKeys(d Deps, w http.ResponseWriter, r *http.Request) {
+	var body config.TermKeys
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if len(body.Ctrl) > 26 || len(body.Sym) > 60 {
+		writeErr(w, http.StatusBadRequest, "too many keys")
+		return
+	}
+	out := config.TermKeys{Ctrl: []string{}, Sym: []string{}}
+	seen := map[string]bool{}
+	for _, k := range body.Ctrl {
+		k = strings.ToUpper(strings.TrimSpace(k))
+		if len(k) != 1 || k[0] < 'A' || k[0] > 'Z' {
+			writeErr(w, http.StatusBadRequest, "invalid ctrl key: "+k)
+			return
+		}
+		if !seen[k] {
+			seen[k] = true
+			out.Ctrl = append(out.Ctrl, k)
+		}
+	}
+	seen = map[string]bool{}
+	for _, k := range body.Sym {
+		n := utf8.RuneCountInString(k)
+		if n < 1 || n > 4 || strings.IndexFunc(k, unicode.IsControl) >= 0 || strings.TrimSpace(k) == "" {
+			writeErr(w, http.StatusBadRequest, "invalid symbol key: "+strconv.Quote(k))
+			return
+		}
+		if !seen[k] {
+			seen[k] = true
+			out.Sym = append(out.Sym, k)
+		}
+	}
+	id := auth.FromContext(r.Context())
+	if err := d.Cfg.SetTermKeys(id.Username, &out); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

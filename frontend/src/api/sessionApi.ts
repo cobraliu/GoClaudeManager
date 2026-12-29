@@ -2910,3 +2910,23 @@ export function getSchedulePresets(): Promise<SchedulePreset[]> {
 export function putSchedulePresets(p: SchedulePreset[]): Promise<SchedulePreset[]> {
   return request("/api/auth/me/schedule-presets", { method: "PUT", body: JSON.stringify(p) });
 }
+
+// Per-user on-screen terminal helper keys (TUI / Terminal key bars).
+export interface TermKeysConfig {
+  /** Ctrl-row letters A–Z in display order. */
+  ctrl: string[];
+  /** SYM-row literal strings in display order. */
+  sym: string[];
+}
+
+export function getTermKeys(): Promise<TermKeysConfig> {
+  return request("/api/auth/me/term-keys");
+}
+
+export function putTermKeys(k: TermKeysConfig): Promise<TermKeysConfig> {
+  return request("/api/auth/me/term-keys", { method: "PUT", body: JSON.stringify(k) });
+}
+
+export function resetTermKeys(): Promise<TermKeysConfig> {
+  return request("/api/auth/me/term-keys", { method: "DELETE" });
+}

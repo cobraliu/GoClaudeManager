@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { IconSun, IconMoon } from "./icons";
 import type { LayoutScheme } from "../hooks/useUserConfig";
 import { SchedulePresetsEditor } from "./schedulePresets";
+import { TermKeysEditor } from "./termKeys";
 import {
   getConfig,
   getSystemFonts,
@@ -340,6 +341,16 @@ export function UserConfigModal({
             {fontMsg && (
               <div style={{ marginTop: 6, fontSize: 11, color: "var(--text-muted)" }}>{fontMsg}</div>
             )}
+          </section>
+
+          {/* TUI / Terminal helper keys (per user, server-side) */}
+          <section>
+            <div style={sectionTitleStyle}>TUI / Terminal 快捷键</div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 10, lineHeight: 1.5 }}>
+              选择 TUI 和 Terminal 底部按键栏里 CTRL / SYM 展开行显示哪些键及顺序。保存在你的账号下，
+              桌面 Term 面板与手机 TUI / Shell 共用；已打开的页面保存后立即生效。
+            </div>
+            <TermKeysEditor />
           </section>
 
           {/* Schedule presets (per user, server-side) */}

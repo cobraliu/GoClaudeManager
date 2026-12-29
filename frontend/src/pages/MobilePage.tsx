@@ -144,6 +144,8 @@ import {
 import gitIcon from "../assets/git.svg";
 import terminalIcon from "../assets/terminal.svg";
 import scheduleIcon from "../assets/schedule.svg";
+import { KeyGrid, TapKey, rowKeyStyle, CtrlKeyLabel } from "../components/TermKeysBar";
+import { useTermKeys } from "../components/termKeys";
 import { PresetChips, splitSeconds, type SchedulePreset } from "../components/schedulePresets";
 import { ConfigFormatToggle } from "../components/ConfigFormatToggle";
 import { ConfigCheckButton } from "../components/ConfigCheckButton";
@@ -3342,17 +3344,6 @@ function MobileResumeSelectPanel({
   );
 }
 
-const CTRL_COMMON = [
-  { letter: "C", desc: "int",  title: "Ctrl+C — Interrupt" },
-  { letter: "D", desc: "eof",  title: "Ctrl+D — EOF / logout" },
-  { letter: "Z", desc: "sus",  title: "Ctrl+Z — Suspend" },
-  { letter: "L", desc: "clr",  title: "Ctrl+L — Clear screen" },
-  { letter: "A", desc: "home", title: "Ctrl+A — Beginning of line" },
-  { letter: "E", desc: "end",  title: "Ctrl+E — End of line" },
-  { letter: "U", desc: "kill", title: "Ctrl+U — Kill line" },
-  { letter: "W", desc: "back", title: "Ctrl+W — Delete word back" },
-  { letter: "R", desc: "hist", title: "Ctrl+R — History search" },
-];
 
 const ROW1_NAV = [
   { label: "ESC", seq: "\x1b",   title: "Escape" },
@@ -3374,6 +3365,7 @@ function MobileShellPanel({ sessionId, cwd, onClose, onMinimize, minimized, font
   const sendRawRef = useRef<((data: string) => void) | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [ctrlActive, setCtrlActive] = useState(false);
+  const { ctrl: ctrlKeys } = useTermKeys();
 
   const [terminals, setTerminals] = useState<TerminalInfo[]>([]);
   const [attached, setAttached] = useState<{ termId: string; wsUrl: string; name: string | null; isNamed: boolean } | null>(null);
@@ -3774,27 +3766,15 @@ function MobileShellPanel({ sessionId, cwd, onClose, onMinimize, minimized, font
           ))}
         </div>
         {/* Row 2: only shown when CTRL is active */}
-        {ctrlActive && <div style={{ display: "flex", overflowX: "auto", scrollbarWidth: "none", borderTop: "1px solid var(--border-subtle)" }}>
-          {CTRL_COMMON.map(({ letter, desc, title }) => (
-            <button
-              key={letter}
-              title={title}
-              onPointerDown={(e) => { e.preventDefault(); sendCtrlLetter(letter); }}
-              style={{
-                flexShrink: 0, minWidth: 52, height: 44,
-                background: "transparent", border: "none",
-                borderRight: "1px solid var(--border-subtle)",
-                cursor: "pointer", userSelect: "none",
-                display: "flex", flexDirection: "column",
-                alignItems: "center", justifyContent: "center", gap: 1,
-                padding: 0,
-              }}
-            >
-              <span style={{ fontSize: 13, fontFamily: "monospace", fontWeight: 700, color: "var(--accent-blue)", lineHeight: 1 }}>^{letter}</span>
-              <span style={{ fontSize: 9, color: "var(--text-muted)", lineHeight: 1, letterSpacing: 0.3 }}>{desc}</span>
-            </button>
-          ))}
-        </div>}
+        {ctrlActive && (
+          <KeyGrid minKeyWidth={44} borderTop>
+            {ctrlKeys.map(({ letter, desc, title }) => (
+              <TapKey key={letter} title={title} onTap={() => sendCtrlLetter(letter)} style={rowKeyStyle(44)}>
+                <CtrlKeyLabel letter={letter} desc={desc} />
+              </TapKey>
+            ))}
+          </KeyGrid>
+        )}
       </div>
     </div>
   );
@@ -5473,6 +5453,7 @@ function DetailView({ session: initialSession, onBack, username, onLogout, onSwi
   const [tuiWs, setTuiWs] = useState<{ url: string; token: string; sid: string } | null>(null);
   const [tuiLoading, setTuiLoading] = useState(false);
   const [tuiCtrlActive, setTuiCtrlActive] = useState(false);
+  const { ctrl: tuiCtrlKeys } = useTermKeys();
   const [tuiHint, setTuiHint] = useState<string | null>(null);
   const [tuiHintDismissed, setTuiHintDismissed] = useState(false);
   const [tuiAuqData, setTuiAuqData] = useState<TuiAuqData | null>(null);
@@ -5969,15 +5950,13 @@ function DetailView({ session: initialSession, onBack, username, onLogout, onSwi
                 style={{ ...tbBtn, borderRight: "none", color: "var(--text-secondary)" }}>↓</button>
             </div>
             {tuiCtrlActive && (
-              <div style={{ display: "flex", overflowX: "auto", scrollbarWidth: "none", borderTop: "1px solid var(--border-subtle)" }}>
-                {CTRL_COMMON.map(({ letter, desc, title }) => (
-                  <button key={letter} title={title} onPointerDown={(e) => { e.preventDefault(); sendCtrl(letter); }}
-                    style={{ flexShrink: 0, minWidth: 48, height: 40, background: "transparent", border: "none", borderRight: "1px solid var(--border-subtle)", cursor: "pointer", userSelect: "none", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, padding: 0 }}>
-                    <span style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "var(--accent-blue)", lineHeight: 1 }}>^{letter}</span>
-                    <span style={{ fontSize: 9, color: "var(--text-muted)", lineHeight: 1 }}>{desc}</span>
-                  </button>
+              <KeyGrid minKeyWidth={44} borderTop>
+                {tuiCtrlKeys.map(({ letter, desc, title }) => (
+                  <TapKey key={letter} title={title} onTap={() => sendCtrl(letter)} style={rowKeyStyle(40)}>
+                    <CtrlKeyLabel letter={letter} desc={desc} size={12} />
+                  </TapKey>
                 ))}
-              </div>
+              </KeyGrid>
             )}
           </div>
         );

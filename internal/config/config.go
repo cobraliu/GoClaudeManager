@@ -616,3 +616,53 @@ func (c *Config) SetSchedulePresets(username string, p []SchedulePreset) error {
 	}
 	return c.set(schedulePresetsKey(username), string(b))
 }
+
+// TermKeys is a user's on-screen terminal helper keys (TUI / Terminal bars):
+// Ctrl lists the letters offered in the Ctrl row (in display order), Sym the
+// literal strings offered in the SYM row.
+type TermKeys struct {
+	Ctrl []string `json:"ctrl"`
+	Sym  []string `json:"sym"`
+}
+
+// DefaultTermKeys is used until a user saves their own layout.
+var DefaultTermKeys = TermKeys{
+	Ctrl: []string{"C", "D", "Z", "X", "L", "A", "E", "U", "W", "R"},
+	Sym:  []string{"|", "~", "`", "\\", "/", "-", "_", "*", "&", "$", "#", "{", "}", "[", "]", "<", ">", ";", "\"", "'"},
+}
+
+func termKeysKey(username string) string {
+	return "user_prefs:" + username + ":term_keys"
+}
+
+// TermKeysFor returns the user's saved helper-key layout, or the defaults.
+func (c *Config) TermKeysFor(username string) TermKeys {
+	def := TermKeys{Ctrl: slices.Clone(DefaultTermKeys.Ctrl), Sym: slices.Clone(DefaultTermKeys.Sym)}
+	raw := c.get(termKeysKey(username), "")
+	if raw == "" {
+		return def
+	}
+	var out TermKeys
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return def
+	}
+	if out.Ctrl == nil {
+		out.Ctrl = []string{}
+	}
+	if out.Sym == nil {
+		out.Sym = []string{}
+	}
+	return out
+}
+
+// SetTermKeys persists the user's helper-key layout; nil resets to defaults.
+func (c *Config) SetTermKeys(username string, k *TermKeys) error {
+	if k == nil {
+		return c.set(termKeysKey(username), "")
+	}
+	b, err := json.Marshal(k)
+	if err != nil {
+		return err
+	}
+	return c.set(termKeysKey(username), string(b))
+}
